@@ -23,6 +23,7 @@ internal enum TokenKind
     True,
     False,
     TypeKeyword,
+    TypeOf,
 
     // 运算符与标点
     Plus,

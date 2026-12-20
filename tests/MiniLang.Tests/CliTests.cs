@@ -282,10 +282,11 @@ public sealed class CliTests
         CliResult result = Invoke(
             "eval",
             "var a: [i32; 2] = [1, 2]; print(a[0]); " +
-            "print(len(a)); print(1 + 2); print(1.0 / 4.0);");
+            "print(len(a)); print(1 + 2); print(1.0 / 4.0); " +
+            "print(typeof(a));");
 
         Assert.Equal(0, result.ExitCode);
-        Assert.Equal("1\n2\n3\n0.25\n", result.Output);
+        Assert.Equal("1\n2\n3\n0.25\n[i32; 2]\n", result.Output);
         Assert.Equal(string.Empty, result.Error);
     }
 

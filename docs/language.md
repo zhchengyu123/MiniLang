@@ -16,10 +16,10 @@
 - 标识符由 Unicode 字母、数字和下划线组成，首字符只能是字母或
   下划线；源代码标识符不允许 `$`。标识符区分大小写。
 - 关键字不能作为标识符：
-  `var`、`fn`、`if`、`else`、`while`、`for`、`return`、
-  `break`、`continue`、`true`、`false`、`int`、`real`、
-  `bool`、`string`、`void`、`i8`、`i16`、`i32`、`i64`、`i128`、
-  `u8`、`u16`、`u32`、`u64`、`u128`、`f32`、`f64`、`char`。
+   `var`、`fn`、`if`、`else`、`while`、`for`、`return`、
+   `break`、`continue`、`true`、`false`、`int`、`real`、
+   `bool`、`string`、`void`、`i8`、`i16`、`i32`、`i64`、`i128`、
+   `u8`、`u16`、`u32`、`u64`、`u128`、`f32`、`f64`、`char`、`typeof`。
 
 ### 1.2 字面量
 
@@ -112,6 +112,7 @@ Primary        := IntLiteral
                 | Ident "(" [ ExpressionList ] ")"
                 | "(" Expression ")"
                 | ScalarType "(" Expression ")"
+                | "typeof" "(" Expression ")"
                 | ArrayLiteral
 ArrayLiteral   := "[" [ ExpressionList ] "]"
                 | "[" Expression ";" Expression "]"
@@ -516,6 +517,32 @@ if (x > 0) {
   类型相同（`int`/`real` 混合除外）；
 - 数组当前不支持 `==`/`!=`；需要比较数组内容时可以逐元素比较；
 - 相等比较两侧不能是 `int` 与 `bool` 等不兼容类型。
+
+### 7.4 类型查询 `typeof`
+
+`typeof(expr)` 返回 `expr` 的规范类型名字符串，结果类型是 `string`。
+查询使用表达式的静态类型，**不会求值** `expr`：
+
+- 表达式中的函数调用、除法等运行时行为不会发生；
+- 表达式的类型检查仍然执行，类型错误仍然是编译错误；
+- 操作数可以是 `void` 表达式，此时结果是 `"void"`。
+
+类型名字符串与类型关键字一致，数组使用规范形式：
+
+```ml
+var values: [i32; 2] = [1, 2];
+
+print(typeof(1));          // i32
+print(typeof(1.5));        // f64
+print(typeof(1int));       // int
+print(typeof('A'));        // char
+print(typeof(values));     // [i32; 2]
+print(typeof(print(1)));   // void，内层 print(1) 不会执行
+```
+
+空数组字面量没有可推断的元素类型，因此 `typeof([])` 是编译错误；请先
+将其放入有目标类型的上下文中。当前版本只返回类型名字符串；返回一等
+类型值和 `typeof` 作为类型表达式的语法尚未开放。
 
 ## 8. 内置函数与数组内建函数
 

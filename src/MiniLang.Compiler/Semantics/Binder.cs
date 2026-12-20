@@ -796,6 +796,8 @@ internal sealed class Binder
             BinaryExpression binary => BindBinaryExpression(binary),
             ConversionExpression conversion =>
                 BindConversionExpression(conversion),
+            TypeOfExpression typeOf =>
+                BindTypeOfExpression(typeOf),
             CallExpression call => BindCallExpression(call),
             ArrayLiteralExpression array =>
                 BindArrayLiteral(array, expectedType),
@@ -809,6 +811,12 @@ internal sealed class Binder
 
         expression.Type = type;
         return type;
+    }
+
+    private TypeRef BindTypeOfExpression(TypeOfExpression expression)
+    {
+        BindExpression(expression.Operand);
+        return TypeRef.String;
     }
 
     private TypeRef BindArrayLiteral(

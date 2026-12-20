@@ -28,6 +28,7 @@ internal sealed class Lexer
             ["continue"] = TokenKind.Continue,
             ["true"] = TokenKind.True,
             ["false"] = TokenKind.False,
+            ["typeof"] = TokenKind.TypeOf,
         };
 
     private readonly string _source;

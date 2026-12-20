@@ -693,6 +693,9 @@ internal sealed class Parser
             case TokenKind.TypeKeyword:
                 return ParseConversion();
 
+            case TokenKind.TypeOf:
+                return ParseTypeOfExpression();
+
             case TokenKind.LeftBracket:
                 return ParseArrayLiteral();
 
@@ -812,6 +815,19 @@ internal sealed class Parser
             typeToken.Location,
             targetType,
             operand);
+    }
+
+    private Expression ParseTypeOfExpression()
+    {
+        Token keyword = Advance();
+        Expect(
+            TokenKind.LeftParen,
+            "typeof 后需要 '('。");
+        Expression operand = ParseExpression();
+        Expect(
+            TokenKind.RightParen,
+            "typeof 表达式需要 ')'。");
+        return new TypeOfExpression(keyword.Location, operand);
     }
 
     private TypeSyntax ParseType()

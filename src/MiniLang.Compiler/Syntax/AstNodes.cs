@@ -495,6 +495,20 @@ internal sealed class ConversionExpression : Expression
     public Expression Operand { get; }
 }
 
+internal sealed class TypeOfExpression : Expression
+{
+    public TypeOfExpression(
+        SourceLocation location,
+        Expression operand)
+        : base(location)
+    {
+        ArgumentNullException.ThrowIfNull(operand);
+        Operand = operand;
+    }
+
+    public Expression Operand { get; }
+}
+
 internal sealed class CallExpression : Expression
 {
     public CallExpression(

@@ -598,6 +598,10 @@ internal sealed class CodeGenerator
                 GenerateConversionExpression(conversion);
                 break;
 
+            case TypeOfExpression typeOf:
+                GenerateTypeOfExpression(typeOf);
+                break;
+
             case CallExpression call:
                 GenerateCallExpression(call);
                 break;
@@ -794,6 +798,14 @@ internal sealed class CodeGenerator
                 expression.Location,
                 TypeRefInfo.GetScalarCode(expression.TargetType));
         }
+    }
+
+    private void GenerateTypeOfExpression(TypeOfExpression expression)
+    {
+        EmitPushConstant(
+            Value.FromString(
+                TypeRefInfo.ToKeyword(expression.Operand.Type)),
+            expression.Location);
     }
 
     private void GenerateLogicalOr(BinaryExpression expression)

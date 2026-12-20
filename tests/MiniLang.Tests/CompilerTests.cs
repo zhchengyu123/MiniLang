@@ -1659,4 +1659,78 @@ public sealed class CompilerTests
             Assert.Throws<CompileException>(() => Compile(source));
         }
     }
+
+    [Fact]
+    public void Compile_TypeOfReturnsStaticTypeNamesWithoutGeneratingOperandCode()
+    {
+        const string source = """
+            var dynamicValues: i32[] = [];
+            var fixedValues: [i32; 2] = [1, 2];
+            print(typeof(1));
+            print(typeof(1.5));
+            print(typeof(1int));
+            print(typeof(1.5real));
+            print(typeof('A'));
+            print(typeof(true));
+            print(typeof("x"));
+            print(typeof(dynamicValues));
+            print(typeof(fixedValues));
+            print(typeof(1 + 2));
+            print(typeof(print(1)));
+            """;
+
+        BytecodeModule module = Compile(source);
+        FunctionInfo entry = module.Functions[0];
+
+        string[] typeNames =
+        [
+            "i32",
+            "f64",
+            "int",
+            "real",
+            "char",
+            "bool",
+            "string",
+            "i32[]",
+            "[i32; 2]",
+            "void"
+        ];
+
+        foreach (string typeName in typeNames)
+        {
+            Assert.Contains(
+                module.Constants,
+                value => value.IsString &&
+                         value.AsString() == typeName);
+        }
+
+        Assert.DoesNotContain(
+            entry.Instructions,
+            instruction => instruction.Code == OpCode.Add);
+        Assert.DoesNotContain(
+            entry.Instructions,
+            instruction =>
+                instruction.Code == OpCode.CallBuiltin &&
+                instruction.Operand1 == (int)BuiltinId.PrintI32);
+    }
+
+    [Fact]
+    public void Compile_RejectsInvalidTypeOfExpressions()
+    {
+        string[] invalidSources =
+        [
+            "print(typeof());",
+            "print(typeof(1, 2));",
+            "print(typeof);",
+            "print(typeof([]));",
+            "var typeof = 1;",
+            "print(typeof(1 + true));",
+            "print(typeof(1) + 1);"
+        ];
+
+        foreach (string source in invalidSources)
+        {
+            Assert.Throws<CompileException>(() => Compile(source));
+        }
+    }
 }

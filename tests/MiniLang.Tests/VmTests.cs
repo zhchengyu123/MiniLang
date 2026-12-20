@@ -1248,6 +1248,38 @@ public sealed class VmTests
                 .ErrorMessage);
     }
 
+    [Fact]
+    public void Vm_TypeOfReportsStaticTypesWithoutEvaluation()
+    {
+        const string source = """
+            fn sideEffect() -> i32 {
+                print("called");
+                return 1;
+            }
+            var dynamicValues: i32[] = [];
+            var fixedValues: [i32; 2] = [1, 2];
+            print(typeof(1));
+            print(typeof(1.5));
+            print(typeof(1int));
+            print(typeof(1.5real));
+            print(typeof('A'));
+            print(typeof(true));
+            print(typeof("x"));
+            print(typeof(dynamicValues));
+            print(typeof(fixedValues));
+            print(typeof(1 / 0));
+            print(typeof(sideEffect()));
+            print(typeof(print(1)));
+            var typeName = typeof(fixedValues);
+            print(typeName);
+            """;
+
+        Assert.Equal(
+            "i32\nf64\nint\nreal\nchar\nbool\nstring\n" +
+            "i32[]\n[i32; 2]\ni32\ni32\nvoid\n[i32; 2]\n",
+            Run(source));
+    }
+
     private static BytecodeModule Compile(
         string source,
         bool includeDebugInfo = false,
