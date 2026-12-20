@@ -1009,4 +1009,159 @@ public sealed class CompilerTests
         Assert.True(valid.Functions[0].Instructions.Any(
             instruction => instruction.Code == OpCode.IntToReal));
     }
+
+    [Fact]
+    public void Compile_FixedWidthTypesAndLiterals()
+    {
+        const string source = """
+            var a: i8 = -128i8;
+            var b: u8 = 255u8;
+            var c: i128 = 170141183460469231731687303715884105727i128;
+            var d: u128 = 340282366920938463463374607431768211455u128;
+            var e: f32 = 0.1f32;
+            var f: f64 = 1.5f64;
+            var g: char = '\u0041';
+            var h: char = '😀';
+            """;
+
+        BytecodeModule module = Compile(source);
+
+        Assert.Equal(
+            new[]
+            {
+                TypeRef.I8,
+                TypeRef.U8,
+                TypeRef.I128,
+                TypeRef.U128,
+                TypeRef.F32,
+                TypeRef.F64,
+                TypeRef.Char,
+                TypeRef.Char
+            },
+            module.Globals.Select(global => global.Type).ToArray());
+        Assert.Equal(
+            new BigInteger(-128),
+            module.Constants.Single(
+                value => value.Type == TypeRef.I8).AsInteger());
+        Assert.Equal(
+            new BigInteger(255),
+            module.Constants.Single(
+                value => value.Type == TypeRef.U8).AsInteger());
+        Assert.Equal(
+            (BigInteger.One << 127) - BigInteger.One,
+            module.Constants.Single(
+                value => value.Type == TypeRef.I128).AsInteger());
+        Assert.Equal(
+            (BigInteger.One << 128) - BigInteger.One,
+            module.Constants.Single(
+                value => value.Type == TypeRef.U128).AsInteger());
+        Assert.Equal(
+            (double)0.1f,
+            module.Constants.Single(
+                value => value.Type == TypeRef.F32).AsFloating());
+        Assert.Equal(
+            1.5,
+            module.Constants.Single(
+                value => value.Type == TypeRef.F64).AsFloating());
+        Assert.Equal(
+            new[] { 65, 0x1F600 },
+            module.Constants
+                .Where(value => value.Type == TypeRef.Char)
+                .Select(value => value.AsChar())
+                .ToArray());
+    }
+
+    [Fact]
+    public void Compile_FixedWidthConversionsAndBuiltins()
+    {
+        const string source = """
+            fn add(a: i32, b: i32) -> i32 {
+                return a + b;
+            }
+            var value: i32 = add(40i32, 2i32);
+            var wide: i64 = i64(value);
+            var floating: f64 = f64(wide);
+            var back: i32 = i32(floating);
+            var letter: char = char(65);
+            print(floating);
+            print(toString(letter));
+            """;
+
+        BytecodeModule module = Compile(source);
+        FunctionInfo entry = module.Functions[0];
+        FunctionInfo add = GetFunction(module, "add");
+
+        Assert.Equal(TypeRef.I32, add.ReturnType);
+        Assert.Equal(
+            new[] { TypeRef.I32, TypeRef.I32 },
+            add.ParameterTypes.ToArray());
+        Assert.Equal(
+            new[]
+            {
+                TypeRef.I32,
+                TypeRef.I64,
+                TypeRef.F64,
+                TypeRef.I32,
+                TypeRef.Char
+            },
+            module.Globals.Select(global => global.Type).ToArray());
+        Assert.Contains(
+            new Instruction(OpCode.Convert, (int)TypeRef.I64),
+            entry.Instructions);
+        Assert.Contains(
+            new Instruction(OpCode.Convert, (int)TypeRef.F64),
+            entry.Instructions);
+        Assert.Contains(
+            new Instruction(OpCode.Convert, (int)TypeRef.I32),
+            entry.Instructions);
+        Assert.Contains(
+            new Instruction(OpCode.Convert, (int)TypeRef.Char),
+            entry.Instructions);
+        Assert.Contains(
+            new Instruction(
+                OpCode.CallBuiltin,
+                (int)BuiltinId.PrintF64,
+                1),
+            entry.Instructions);
+        Assert.Contains(
+            new Instruction(
+                OpCode.CallBuiltin,
+                (int)BuiltinId.ToStringChar,
+                1),
+            entry.Instructions);
+        Assert.Contains(
+            new Instruction(
+                OpCode.CallBuiltin,
+                (int)BuiltinId.PrintString,
+                1),
+            entry.Instructions);
+    }
+
+    [Fact]
+    public void Compile_RejectsInvalidFixedWidthSources()
+    {
+        string[] invalidSources =
+        [
+            "var x: i8 = 128i8;",
+            "var x: u8 = -1u8;",
+            "var x: i8 = 1.5i8;",
+            "var x = 1x8;",
+            "var x: u8 = 1u8;\nvar y = -x;",
+            "var x = 'A' + 'B';",
+            "var x = 1i8 + 1i16;",
+            "var x = 1i8 + 1;",
+            "var x = 1.0f32 + 1.0f64;",
+            "var x: bool = bool(1);",
+            "var x = f64('A');",
+            "var x: char = char(true);",
+            "var x: char = 'ab';",
+            "var x: f32 = 1e50f32;",
+            "var x: f64 = 1e400f64;"
+        ];
+
+        foreach (string source in invalidSources)
+        {
+            Assert.Throws<CompileException>(() => Compile(source));
+        }
+    }
 }

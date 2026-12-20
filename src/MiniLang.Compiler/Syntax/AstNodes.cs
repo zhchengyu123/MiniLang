@@ -333,28 +333,53 @@ internal abstract class Expression : AstNode
 
 internal sealed class IntLiteralExpression : Expression
 {
-    public IntLiteralExpression(SourceLocation location, string text)
+    public IntLiteralExpression(
+        SourceLocation location,
+        string text,
+        TypeRef? fixedType = null)
         : base(location)
     {
         Text = text;
+        FixedType = fixedType;
     }
 
     public string Text { get; }
+
+    public TypeRef? FixedType { get; }
 
     public BigInteger Value { get; set; }
 }
 
 internal sealed class RealLiteralExpression : Expression
 {
-    public RealLiteralExpression(SourceLocation location, string text)
+    public RealLiteralExpression(
+        SourceLocation location,
+        string text,
+        TypeRef? fixedType = null)
         : base(location)
     {
         Text = text;
+        FixedType = fixedType;
     }
 
     public string Text { get; }
 
+    public TypeRef? FixedType { get; }
+
     public BigReal? Value { get; set; }
+
+    public double? FloatingValue { get; set; }
+}
+
+internal sealed class CharLiteralExpression : Expression
+{
+    public CharLiteralExpression(SourceLocation location, int value)
+        : base(location)
+    {
+        Value = value;
+    }
+
+    public int Value { get; }
 }
 
 internal sealed class BoolLiteralExpression : Expression
@@ -432,6 +457,23 @@ internal sealed class BinaryExpression : Expression
     public Expression Left { get; }
 
     public Expression Right { get; }
+}
+
+internal sealed class ConversionExpression : Expression
+{
+    public ConversionExpression(
+        SourceLocation location,
+        TypeRef targetType,
+        Expression operand)
+        : base(location)
+    {
+        TargetType = targetType;
+        Operand = operand;
+    }
+
+    public TypeRef TargetType { get; }
+
+    public Expression Operand { get; }
 }
 
 internal sealed class CallExpression : Expression

@@ -528,6 +528,177 @@ public sealed class AssemblerDisassemblerTests
             "函数缺少 .endfunc");
     }
 
+    [Fact]
+    public void Assembler_SupportsFixedWidthConstantsAndConvert()
+    {
+        string source = Text(
+            ".precision 50",
+            ".entry main",
+            "",
+            ".const small: i8 = -128",
+            ".const big: u128 = 340282366920938463463374607431768211455",
+            ".const single: f32 = 0.1",
+            ".const zero: f64 = -0.0",
+            ".const notNumber: f64 = NaN",
+            ".const infinite: f32 = +Infinity",
+            ".const letter: char = 65",
+            "",
+            ".global g: i32",
+            "",
+            ".func main() -> void",
+            "    .local x: i32",
+            "    push small",
+            "    call_builtin print_i8, 1",
+            "    push big",
+            "    call_builtin print_u128, 1",
+            "    push single",
+            "    convert f64",
+            "    call_builtin print_f64, 1",
+            "    push zero",
+            "    call_builtin print_f64, 1",
+            "    push notNumber",
+            "    call_builtin print_f64, 1",
+            "    push infinite",
+            "    call_builtin print_f32, 1",
+            "    push letter",
+            "    call_builtin print_char, 1",
+            "    push small",
+            "    convert i32",
+            "    store_local x",
+            "    load_local x",
+            "    call_builtin print_i32, 1",
+            "    return_void",
+            ".endfunc");
+
+        BytecodeModule module = Assemble(source);
+        string disassembly = Disassemble(module);
+
+        Assert.Equal(7, module.Constants.Count);
+        Assert.Equal(TypeRef.I8, module.Constants[0].Type);
+        Assert.Equal(Value.FromChar(65), module.Constants[6]);
+        Assert.Equal(
+            new[] { TypeRef.I32 },
+            module.Functions[0].LocalTypes.ToArray());
+        Assert.Contains(".const c0: i8 = -128", disassembly);
+        Assert.Contains(
+            ".const c1: u128 = 340282366920938463463374607431768211455",
+            disassembly);
+        Assert.Contains(".const c2: f32 = 0.1", disassembly);
+        Assert.Contains(".const c3: f64 = -0.0", disassembly);
+        Assert.Contains(".const c4: f64 = NaN", disassembly);
+        Assert.Contains(".const c5: f32 = Infinity", disassembly);
+        Assert.Contains(".const c6: char = 65", disassembly);
+        Assert.Contains(".global g: i32", disassembly);
+        Assert.Contains("convert f64", disassembly);
+        Assert.Contains("convert i32", disassembly);
+        Assert.Contains("call_builtin print_char, 1", disassembly);
+
+        BytecodeModule reassembled = Assemble(disassembly);
+        Assert.Equal(
+            BytecodeSerializer.Serialize(module),
+            BytecodeSerializer.Serialize(reassembled));
+        Assert.Equal(
+            "-128\n" +
+            "340282366920938463463374607431768211455\n" +
+            "0.10000000149011612\n" +
+            "-0.0\n" +
+            "NaN\n" +
+            "Infinity\n" +
+            "A\n" +
+            "-128\n",
+            Execute(module));
+    }
+
+    [Fact]
+    public void Assembler_RejectsInvalidFixedWidthText()
+    {
+        AssertError(
+            Text(
+                ".entry main",
+                ".const bad: i8 = 128",
+                ".func main() -> void",
+                "    return_void",
+                ".endfunc"),
+            2,
+            "i8 常量超出范围");
+        AssertError(
+            Text(
+                ".entry main",
+                ".const bad: u8 = -1",
+                ".func main() -> void",
+                "    return_void",
+                ".endfunc"),
+            2,
+            "u8 常量超出范围");
+        AssertError(
+            Text(
+                ".entry main",
+                ".const bad: char = 55296",
+                ".func main() -> void",
+                "    return_void",
+                ".endfunc"),
+            2,
+            "char 常量必须是合法的 Unicode 标量码点");
+        AssertError(
+            Text(
+                ".entry main",
+                ".const bad: f32 = 1e50",
+                ".func main() -> void",
+                "    return_void",
+                ".endfunc"),
+            2,
+            "f32 常量字面量无效或超出范围");
+        AssertError(
+            Text(
+                ".entry main",
+                ".const bad: f64 = 1e400",
+                ".func main() -> void",
+                "    return_void",
+                ".endfunc"),
+            2,
+            "f64 常量字面量无效或超出范围");
+        AssertError(
+            Text(
+                ".entry main",
+                ".func main() -> void",
+                "    convert bool",
+                "    return_void",
+                ".endfunc"),
+            3,
+            "convert 指令需要有效的目标类型");
+    }
+
+    [Fact]
+    public void CompilerDisassemblerAssemblerRoundTripPreservesFixedWidthTypes()
+    {
+        const string source = """
+            var a: i32 = 40i32;
+            var b: u64 = 2u64;
+            var c: f32 = 0.1f32;
+            var d: f64 = 1.5f64;
+            var ch: char = '文';
+            var e: i32 = i32(a + 2i32);
+            print(e);
+            print(c);
+            print(d);
+            print(ch);
+            """;
+        BytecodeModule compiled = MiniLangCompiler.Compile(
+            source,
+            new CompileOptions { FilePath = "fixed.ml" });
+        BytecodeModule reassembled = Assemble(Disassemble(compiled));
+
+        Assert.Equal(
+            BytecodeSerializer.Serialize(compiled),
+            BytecodeSerializer.Serialize(reassembled));
+        Assert.Equal(
+            "42\n0.1\n1.5\n文\n",
+            Execute(compiled));
+        Assert.Equal(
+            Execute(compiled),
+            Execute(reassembled));
+    }
+
     private static BytecodeModule Assemble(string text)
     {
         return MiniLangAssembler.Assemble(

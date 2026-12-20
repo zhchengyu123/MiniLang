@@ -152,6 +152,15 @@ public sealed class CliTests
         Assert.Equal("0.3333333333\n", precision.Output);
         Assert.Equal(string.Empty, precision.Error);
 
+        CliResult fixedPrecision = Invoke(
+            "eval",
+            "print(1.0f64 / 3.0f64);",
+            "--precision",
+            "5");
+        Assert.Equal(0, fixedPrecision.ExitCode);
+        Assert.Equal("0.3333333333333333\n", fixedPrecision.Output);
+        Assert.Equal(string.Empty, fixedPrecision.Error);
+
         CliResult trace = Invoke(
             "eval",
             "print(1);",
@@ -225,6 +234,18 @@ public sealed class CliTests
         Assert.Contains("at inner[", result.Error);
         Assert.Contains("at outer[", result.Error);
         Assert.Contains("<eval>", result.Error);
+    }
+
+    [Fact]
+    public void Cli_Eval_SupportsFixedWidthTypesAndChar()
+    {
+        CliResult result = Invoke(
+            "eval",
+            "var x: i32 = 40i32; print(x + 2i32); print('A'); print(1.0f64 / 4.0f64);");
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal("42\nA\n0.25\n", result.Output);
+        Assert.Equal(string.Empty, result.Error);
     }
 
     [Fact]

@@ -3,8 +3,8 @@
 [![MiniLang CI](https://github.com/zhchengyu123/MiniLang/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/zhchengyu123/MiniLang/actions/workflows/ci.yml)
 
 MiniLang 是一个用于教学的 C# / .NET 10 编程语言与工具链项目，包含任意精度
-数值库、源语言编译器、栈式虚拟机、`.mlasm` 汇编器/反汇编器和完整命令行
-工具。
+数值库、固定宽度数值类型、源语言编译器、栈式虚拟机、`.mlasm`
+汇编器/反汇编器和完整命令行工具。
 
 ```text
 源码（.ml）
@@ -30,6 +30,9 @@ minilang 命令行工具。
   有效数字精度和十进制舍入，支持 NaN、正负无穷大、开方和乘方。
 - **MiniLang.Compiler**：将 `.ml` 源语言编译为字节码，支持函数、递归、
   类型推导、全局/局部作用域、控制流、短路逻辑、内置函数和调试信息。
+- **固定宽度数值类型**：支持 `i8`..`i128`、`u8`..`u128`、`f32`、`f64`
+  和 Unicode 标量 `char`，包含类型后缀字面量、显式转换、范围检查和
+  字节码/汇编往返。
 - **MiniLang.Vm**：执行字节码，支持显式调用帧、运行时类型/栈检查、
   全局/局部初始化检查、逐指令跟踪，以及最大执行步数、调用帧数和
   操作数栈大小限制；运行时错误会附带调用栈。
@@ -54,6 +57,7 @@ dotnet test MiniLang.slnx
 ```powershell
 dotnet run --project src/MiniLang.Cli -- run examples/hello.ml
 dotnet run --project src/MiniLang.Cli -- run examples/fib.ml
+dotnet run --project src/MiniLang.Cli -- run examples/fixed_types.ml
 dotnet run --project src/MiniLang.Cli -- compile examples/numbers.ml -o numbers.mlbc
 dotnet run --project src/MiniLang.Cli -- exec numbers.mlbc
 dotnet run --project src/MiniLang.Cli -- disasm numbers.mlbc
@@ -163,6 +167,8 @@ minilang help
 - [x] 阶段 5：`MiniLang.Cli` 与脚本文件流程。
 - [x] 阶段 6：`MiniLang.Assembler` 与 `MiniLang.Disassembler`。
 - [x] 阶段 7：测试、示例、文档与清理。
+- [x] 后续扩展：一次性 `eval`、运行时调用栈、固定宽度整数、`f32`/`f64`
+  和 `char`。
 
 当前已定稿范围不包含数组、结构体、类、闭包、模块/导入系统、异常处理、
 泛型、用户定义运算符和交互式 REPL。`eval` 目前是一次性命令行入口，

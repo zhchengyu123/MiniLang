@@ -196,12 +196,22 @@ internal sealed class CodeGenerator
 
     private static Value DefaultValue(TypeRef type)
     {
+        if (TypeRefInfo.IsFixedInteger(type))
+        {
+            return Value.FromFixedInteger(
+                type,
+                BigInteger.Zero);
+        }
+
         return type switch
         {
             TypeRef.Int => Value.FromInt(BigInteger.Zero),
             TypeRef.Real => Value.FromReal(BigReal.Zero),
             TypeRef.Bool => Value.FromBool(false),
             TypeRef.String => Value.FromString(string.Empty),
+            TypeRef.F32 => Value.FromF32(0.0f),
+            TypeRef.F64 => Value.FromF64(0.0),
+            TypeRef.Char => Value.FromChar(0),
             _ => throw new InvalidOperationException(
                 "非 void 函数返回类型无效。")
         };
@@ -505,17 +515,20 @@ internal sealed class CodeGenerator
         {
             case IntLiteralExpression integer:
                 EmitPushConstant(
-                    Value.FromInt(integer.Value),
+                    CreateIntegerLiteralValue(integer),
                     integer.Location);
                 break;
 
             case RealLiteralExpression real:
                 EmitPushConstant(
-                    Value.FromReal(
-                        real.Value ??
-                        throw new InvalidOperationException(
-                            "实数常量没有绑定值。")),
+                    CreateRealLiteralValue(real),
                     real.Location);
+                break;
+
+            case CharLiteralExpression character:
+                EmitPushConstant(
+                    Value.FromChar(character.Value),
+                    character.Location);
                 break;
 
             case BoolLiteralExpression boolean:
@@ -542,6 +555,10 @@ internal sealed class CodeGenerator
                 GenerateBinaryExpression(binary);
                 break;
 
+            case ConversionExpression conversion:
+                GenerateConversionExpression(conversion);
+                break;
+
             case CallExpression call:
                 GenerateCallExpression(call);
                 break;
@@ -550,6 +567,36 @@ internal sealed class CodeGenerator
                 throw new InvalidOperationException(
                     "未知的表达式节点。");
         }
+    }
+
+    private static Value CreateIntegerLiteralValue(
+        IntLiteralExpression literal)
+    {
+        return literal.Type == TypeRef.Int
+            ? Value.FromInt(literal.Value)
+            : Value.FromFixedInteger(literal.Type, literal.Value);
+    }
+
+    private static Value CreateRealLiteralValue(
+        RealLiteralExpression literal)
+    {
+        return literal.Type switch
+        {
+            TypeRef.Real => Value.FromReal(
+                literal.Value ??
+                throw new InvalidOperationException(
+                    "实数常量没有绑定值。")),
+            TypeRef.F32 => Value.FromF32(
+                (float)(literal.FloatingValue ??
+                    throw new InvalidOperationException(
+                        "f32 常量没有绑定值。"))),
+            TypeRef.F64 => Value.FromF64(
+                literal.FloatingValue ??
+                throw new InvalidOperationException(
+                    "f64 常量没有绑定值。")),
+            _ => throw new InvalidOperationException(
+                "不支持的实数常量类型。")
+        };
     }
 
     private void GenerateIdentifierExpression(
@@ -624,15 +671,13 @@ internal sealed class CodeGenerator
             case BinaryOperator.LessOrEqual:
             case BinaryOperator.Greater:
             case BinaryOperator.GreaterOrEqual:
-                if (IsNumeric(expression.Left.Type) &&
-                    IsNumeric(expression.Right.Type))
-                {
-                    conversionTarget =
-                        expression.Left.Type == TypeRef.Real ||
-                        expression.Right.Type == TypeRef.Real
-                            ? TypeRef.Real
-                            : TypeRef.Int;
-                }
+                conversionTarget =
+                    (expression.Left.Type == TypeRef.Int &&
+                     expression.Right.Type == TypeRef.Real) ||
+                    (expression.Left.Type == TypeRef.Real &&
+                     expression.Right.Type == TypeRef.Int)
+                        ? TypeRef.Real
+                        : null;
 
                 break;
         }
@@ -684,6 +729,20 @@ internal sealed class CodeGenerator
             Value.FromBool(false),
             expression.OperatorLocation);
         _currentFunction.Mark(endLabel);
+    }
+
+    private void GenerateConversionExpression(
+        ConversionExpression expression)
+    {
+        GenerateExpression(expression.Operand);
+
+        if (expression.Operand.Type != expression.TargetType)
+        {
+            _currentFunction!.Emit(
+                OpCode.Convert,
+                expression.Location,
+                (int)expression.TargetType);
+        }
     }
 
     private void GenerateLogicalOr(BinaryExpression expression)
@@ -795,11 +854,6 @@ internal sealed class CodeGenerator
 
         throw new InvalidOperationException(
             "无法生成不允许的隐式转换：" + from + " -> " + to + "。");
-    }
-
-    private static bool IsNumeric(TypeRef type)
-    {
-        return type == TypeRef.Int || type == TypeRef.Real;
     }
 
     private static OpCode GetBinaryOpCode(BinaryOperator @operator)

@@ -51,9 +51,22 @@
 | 2 | `bool` |
 | 3 | `string` |
 | 4 | `void` |
+| 5 | `i8` |
+| 6 | `i16` |
+| 7 | `i32` |
+| 8 | `i64` |
+| 9 | `i128` |
+| 10 | `u8` |
+| 11 | `u16` |
+| 12 | `u32` |
+| 13 | `u64` |
+| 14 | `u128` |
+| 15 | `f32` |
+| 16 | `f64` |
+| 17 | `char` |
 
-常量、参数、局部变量和全局变量只能使用值类型 0..3；`void` 只能作为
-函数返回类型。
+常量、参数、局部变量和全局变量只能使用值类型（0..3 和 5..17）；`void`
+只能作为函数返回类型。
 
 ## 4. 常量池
 
@@ -106,6 +119,30 @@
 bool:   [u8 type=2][u8 value=0或1]
 string: [u8 type=3][string UTF-8]
 ```
+
+### 4.4 固定宽度整数和 char
+
+固定宽度整数常量的类型标签分别是 5..14；`char` 的类型标签是 17。
+值部分与 4.1 的 `int` 整数编码相同：
+
+```text
+[u8 type=5..14或17][u8 sign][u32 magnitudeLength][magnitudeLength bytes]
+```
+
+- 固定宽度整数的值必须落在对应类型的范围内；
+- `char` 的值是 Unicode 标量码点，不能是代理码点或超过 `0x10FFFF`。
+
+### 4.5 f32 和 f64
+
+固定宽度浮点常量直接保存 IEEE 754 位模式（小端）：
+
+```text
+f32: [u8 type=15][u32 bits]
+f64: [u8 type=16][u64 bits]
+```
+
+运行时使用 IEEE 754 binary32/binary64 语义；NaN 在 `Value` 中会被
+规范化保存，因此模块序列化结果是确定的。
 
 ## 5. 全局变量表
 
@@ -160,13 +197,13 @@ string: [u8 type=3][string UTF-8]
 | `0x05` | `load_global` | 1 | 压入全局槽 |
 | `0x06` | `store_global` | 1 | 弹出并存入全局槽 |
 | `0x07` | `init_global` | 1 | 弹出值并标记全局槽已初始化 |
-| `0x08` | `add` | 0 | 整数/实数加法 |
-| `0x09` | `sub` | 0 | 整数/实数减法 |
-| `0x0A` | `mul` | 0 | 整数/实数乘法 |
-| `0x0B` | `div` | 0 | 整数/实数除法 |
-| `0x0C` | `mod` | 0 | 整数取模 |
+| `0x08` | `add` | 0 | 数值加法 |
+| `0x09` | `sub` | 0 | 数值减法 |
+| `0x0A` | `mul` | 0 | 数值乘法 |
+| `0x0B` | `div` | 0 | 数值除法 |
+| `0x0C` | `mod` | 0 | 整数取模（int 和固定宽度整数） |
 | `0x0D` | `neg` | 0 | 数值取负 |
-| `0x0E` | `pow` | 0 | 乘方（指数为 int） |
+| `0x0E` | `pow` | 0 | 乘方（底数为数值，指数为整数类型） |
 | `0x0F` | `eq` | 0 | 相等比较 |
 | `0x10` | `ne` | 0 | 不等比较 |
 | `0x11` | `lt` | 0 | 小于比较 |
@@ -181,6 +218,7 @@ string: [u8 type=3][string UTF-8]
 | `0x1A` | `call_builtin` | 2 | 内置函数 ID、实参数量 |
 | `0x1B` | `return` | 0 | 从有返回值函数返回 |
 | `0x1C` | `return_void` | 0 | 从 void 函数返回 |
+| `0x1D` | `convert` | 1 | 显式类型转换；操作数是目标类型编码 |
 
 操作数语义：
 
@@ -190,6 +228,9 @@ string: [u8 type=3][string UTF-8]
 - `jump`/`jump_if_false` 的目标在当前函数指令范围内；
 - `call` 的函数索引必须在函数表内，第二操作数必须等于目标函数的参数个数；
 - `call_builtin` 的内置函数 ID 必须存在，第二操作数必须等于该内置函数的参数个数。
+- `convert` 的目标必须是数值类型（`int`、`real`、`i8`..`i128`、
+  `u8`..`u128`、`f32`/`f64`）或 `char`；实际栈值能否转换由 VM 在运行时
+  检查。
 
 ## 8. 内置函数 ID
 
@@ -211,6 +252,32 @@ string: [u8 type=3][string UTF-8]
 | 11 | `to_string_int` | `toString` | int | string |
 | 12 | `to_string_real` | `toString` | real | string |
 | 13 | `to_string_bool` | `toString` | bool | string |
+| 14 | `print_i8` | `print` | i8 | void |
+| 15 | `print_i16` | `print` | i16 | void |
+| 16 | `print_i32` | `print` | i32 | void |
+| 17 | `print_i64` | `print` | i64 | void |
+| 18 | `print_i128` | `print` | i128 | void |
+| 19 | `print_u8` | `print` | u8 | void |
+| 20 | `print_u16` | `print` | u16 | void |
+| 21 | `print_u32` | `print` | u32 | void |
+| 22 | `print_u64` | `print` | u64 | void |
+| 23 | `print_u128` | `print` | u128 | void |
+| 24 | `print_f32` | `print` | f32 | void |
+| 25 | `print_f64` | `print` | f64 | void |
+| 26 | `print_char` | `print` | char | void |
+| 27 | `to_string_i8` | `toString` | i8 | string |
+| 28 | `to_string_i16` | `toString` | i16 | string |
+| 29 | `to_string_i32` | `toString` | i32 | string |
+| 30 | `to_string_i64` | `toString` | i64 | string |
+| 31 | `to_string_i128` | `toString` | i128 | string |
+| 32 | `to_string_u8` | `toString` | u8 | string |
+| 33 | `to_string_u16` | `toString` | u16 | string |
+| 34 | `to_string_u32` | `toString` | u32 | string |
+| 35 | `to_string_u64` | `toString` | u64 | string |
+| 36 | `to_string_u128` | `toString` | u128 | string |
+| 37 | `to_string_f32` | `toString` | f32 | string |
+| 38 | `to_string_f64` | `toString` | f64 | string |
+| 39 | `to_string_char` | `toString` | char | string |
 
 ## 9. 调试信息
 

@@ -560,6 +560,19 @@ internal sealed class Parser
         if (Check(TokenKind.Minus))
         {
             Token operatorToken = Advance();
+
+            if (Check(TokenKind.IntegerLiteral) &&
+                Current.LiteralType is TypeRef literalType &&
+                TypeRefInfo.IsFixedInteger(literalType) &&
+                Peek(1).Kind != TokenKind.StarStar)
+            {
+                Token literalToken = Advance();
+                return new IntLiteralExpression(
+                    operatorToken.Location,
+                    "-" + literalToken.Text,
+                    literalToken.LiteralType);
+            }
+
             Expression operand = ParseUnary();
             return new UnaryExpression(
                 operatorToken.Location,
@@ -610,13 +623,19 @@ internal sealed class Parser
             case TokenKind.IntegerLiteral:
             {
                 Token token = Advance();
-                return new IntLiteralExpression(token.Location, token.Text);
+                return new IntLiteralExpression(
+                    token.Location,
+                    token.Text,
+                    token.LiteralType);
             }
 
             case TokenKind.RealLiteral:
             {
                 Token token = Advance();
-                return new RealLiteralExpression(token.Location, token.Text);
+                return new RealLiteralExpression(
+                    token.Location,
+                    token.Text,
+                    token.LiteralType);
             }
 
             case TokenKind.True:
@@ -635,6 +654,23 @@ internal sealed class Parser
                     token.Location,
                     token.StringValue ?? string.Empty);
             }
+
+            case TokenKind.CharLiteral:
+            {
+                Token token = Advance();
+
+                if (token.CharValue is not int value)
+                {
+                    throw Error(token, "字符字面量缺少字符值。");
+                }
+
+                return new CharLiteralExpression(
+                    token.Location,
+                    value);
+            }
+
+            case TokenKind.TypeKeyword:
+                return ParseConversion();
 
             case TokenKind.Identifier:
                 return ParseIdentifierOrCall();
@@ -684,28 +720,46 @@ internal sealed class Parser
             arguments);
     }
 
+    private Expression ParseConversion()
+    {
+        Token typeToken = Advance();
+
+        if (!TypeRefInfo.TryParseKeyword(
+                typeToken.Text,
+                out TypeRef targetType))
+        {
+            throw Error(
+                typeToken,
+                "未知的类型 '" + typeToken.Text + "'。");
+        }
+
+        Expect(
+            TokenKind.LeftParen,
+            "类型转换需要 '('。");
+        Expression operand = ParseExpression();
+        Expect(
+            TokenKind.RightParen,
+            "类型转换需要 ')'。");
+
+        return new ConversionExpression(
+            typeToken.Location,
+            targetType,
+            operand);
+    }
+
     private TypeSyntax ParseType()
     {
         Token token = Current;
-        TypeRef? type = token.Kind switch
-        {
-            TokenKind.Int => TypeRef.Int,
-            TokenKind.Real => TypeRef.Real,
-            TokenKind.Bool => TypeRef.Bool,
-            TokenKind.String => TypeRef.String,
-            TokenKind.Void => TypeRef.Void,
-            _ => null
-        };
-
-        if (type is null)
+        if (token.Kind != TokenKind.TypeKeyword ||
+            !TypeRefInfo.TryParseKeyword(token.Text, out TypeRef type))
         {
             throw Error(
                 token,
-                "此处需要 int、real、bool、string 或 void 类型名。");
+                "此处需要类型名。");
         }
 
         Advance();
-        return new TypeSyntax(token.Location, type.Value);
+        return new TypeSyntax(token.Location, type);
     }
 
     private bool IsAssignmentStart()

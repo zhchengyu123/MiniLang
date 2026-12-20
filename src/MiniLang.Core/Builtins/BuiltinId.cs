@@ -1,7 +1,7 @@
 namespace MiniLang.Core.Builtins;
 
 /// <summary>
-/// 第一版内置函数重载的稳定 ID。
+/// 内置函数重载的稳定 ID。
 /// 这些数值会写入 .mlbc 的 BUILTIN 指令操作数，后续只能追加，不能重排。
 /// </summary>
 public enum BuiltinId
@@ -26,5 +26,35 @@ public enum BuiltinId
     ToRealInt = 10,
     ToStringInt = 11,
     ToStringReal = 12,
-    ToStringBool = 13
+    ToStringBool = 13,
+
+    // 固定宽度数值和 char 的 print 重载
+    PrintI8 = 14,
+    PrintI16 = 15,
+    PrintI32 = 16,
+    PrintI64 = 17,
+    PrintI128 = 18,
+    PrintU8 = 19,
+    PrintU16 = 20,
+    PrintU32 = 21,
+    PrintU64 = 22,
+    PrintU128 = 23,
+    PrintF32 = 24,
+    PrintF64 = 25,
+    PrintChar = 26,
+
+    // 固定宽度数值和 char 的 toString 重载
+    ToStringI8 = 27,
+    ToStringI16 = 28,
+    ToStringI32 = 29,
+    ToStringI64 = 30,
+    ToStringI128 = 31,
+    ToStringU8 = 32,
+    ToStringU16 = 33,
+    ToStringU32 = 34,
+    ToStringU64 = 35,
+    ToStringU128 = 36,
+    ToStringF32 = 37,
+    ToStringF64 = 38,
+    ToStringChar = 39
 }

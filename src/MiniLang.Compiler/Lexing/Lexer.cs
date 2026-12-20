@@ -8,8 +8,8 @@ namespace MiniLang.Compiler.Lexing;
 ///
 /// 支持：
 /// - Unicode 字母/数字和下划线组成的标识符（源码不允许 '$'）；
-/// - 十进制整数、带小数或指数的实数；
-/// - 双引号字符串和 \" \\ \n \r \t \uXXXX 转义；
+/// - 十进制整数、带小数或指数的实数及其固定宽度类型后缀；
+/// - 双引号字符串、单引号 char 字面量和相关转义；
 /// - // 行注释和 /* ... */ 块注释。
 /// </summary>
 internal sealed class Lexer
@@ -28,11 +28,6 @@ internal sealed class Lexer
             ["continue"] = TokenKind.Continue,
             ["true"] = TokenKind.True,
             ["false"] = TokenKind.False,
-            ["int"] = TokenKind.Int,
-            ["real"] = TokenKind.Real,
-            ["bool"] = TokenKind.Bool,
-            ["string"] = TokenKind.String,
-            ["void"] = TokenKind.Void
         };
 
     private readonly string _source;
@@ -98,6 +93,10 @@ internal sealed class Lexer
             else if (current == '"')
             {
                 token = ReadString(start);
+            }
+            else if (current == '\'')
+            {
+                token = ReadCharLiteral(start);
             }
             else
             {
@@ -220,9 +219,20 @@ internal sealed class Lexer
             start.Offset,
             _position - start.Offset);
 
-        TokenKind kind = Keywords.TryGetValue(text, out TokenKind keyword)
-            ? keyword
-            : TokenKind.Identifier;
+        TokenKind kind;
+
+        if (Keywords.TryGetValue(text, out TokenKind keyword))
+        {
+            kind = keyword;
+        }
+        else if (TypeRefInfo.TryParseKeyword(text, out _))
+        {
+            kind = TokenKind.TypeKeyword;
+        }
+        else
+        {
+            kind = TokenKind.Identifier;
+        }
 
         return new Token(kind, text, start);
     }
@@ -256,14 +266,62 @@ internal sealed class Lexer
             isReal = true;
         }
 
+        int numericEnd = _position;
+        TypeRef? literalType = null;
+
+        if (!IsAtEnd && IsIdentifierStart(Peek()))
+        {
+            SourceLocation suffixLocation = CurrentLocation;
+            int suffixStart = _position;
+
+            while (!IsAtEnd && IsIdentifierPart(Peek()))
+            {
+                Advance();
+            }
+
+            string suffix = _source.Substring(
+                suffixStart,
+                _position - suffixStart);
+
+            if (!TypeRefInfo.TryParseKeyword(
+                    suffix,
+                    out TypeRef suffixType) ||
+                (!TypeRefInfo.IsFixedInteger(suffixType) &&
+                 suffixType != TypeRef.F32 &&
+                 suffixType != TypeRef.F64))
+            {
+                throw Error(
+                    suffixLocation,
+                    "无效的数值字面量后缀 '" + suffix + "'。");
+            }
+
+            if (TypeRefInfo.IsInteger(suffixType))
+            {
+                if (isReal)
+                {
+                    throw Error(
+                        suffixLocation,
+                        "带小数点或指数的数值不能使用整数后缀 '" +
+                        suffix + "'。");
+                }
+            }
+            else
+            {
+                isReal = true;
+            }
+
+            literalType = suffixType;
+        }
+
         string text = _source.Substring(
             start.Offset,
-            _position - start.Offset);
+            numericEnd - start.Offset);
 
         return new Token(
             isReal ? TokenKind.RealLiteral : TokenKind.IntegerLiteral,
             text,
-            start);
+            start,
+            LiteralType: literalType);
     }
 
     private void ReadExponent(SourceLocation exponentLocation)
@@ -339,6 +397,67 @@ internal sealed class Lexer
             builder.ToString());
     }
 
+    private Token ReadCharLiteral(SourceLocation start)
+    {
+        Advance(); // 开头的单引号
+        var builder = new StringBuilder();
+        bool closed = false;
+
+        while (!IsAtEnd)
+        {
+            char current = Peek();
+
+            if (current == '\'')
+            {
+                Advance();
+                closed = true;
+                break;
+            }
+
+            if (current == '\r' || current == '\n')
+            {
+                throw Error(
+                    CurrentLocation,
+                    "字符字面量不能直接包含换行。");
+            }
+
+            if (current == '\\')
+            {
+                ReadEscape(builder);
+                continue;
+            }
+
+            builder.Append(current);
+            Advance();
+        }
+
+        if (!closed)
+        {
+            throw Error(start, "字符字面量没有结束。");
+        }
+
+        string value = builder.ToString();
+
+        if (value.Length == 0 ||
+            !Rune.TryGetRuneAt(value, 0, out Rune rune) ||
+            rune.Utf16SequenceLength != value.Length)
+        {
+            throw Error(
+                start,
+                "字符字面量必须包含恰好一个 Unicode 字符。");
+        }
+
+        string text = _source.Substring(
+            start.Offset,
+            _position - start.Offset);
+
+        return new Token(
+            TokenKind.CharLiteral,
+            text,
+            start,
+            CharValue: rune.Value);
+    }
+
     private void ReadEscape(StringBuilder builder)
     {
         SourceLocation escapeLocation = CurrentLocation;
@@ -355,6 +474,10 @@ internal sealed class Lexer
         {
             case '"':
                 builder.Append('"');
+                return;
+
+            case '\'':
+                builder.Append('\'');
                 return;
 
             case '\\':

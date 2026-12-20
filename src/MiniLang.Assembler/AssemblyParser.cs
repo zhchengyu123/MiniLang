@@ -1091,6 +1091,27 @@ internal sealed partial class AssemblyParser
                     instruction.ArgumentCount);
             }
 
+            case OpCode.Convert:
+            {
+                string symbol = instruction.SymbolName!;
+
+                if (!TypeRefInfo.TryParseKeyword(
+                        symbol,
+                        out TypeRef targetType) ||
+                    !TypeRefInfo.IsCastTarget(targetType))
+                {
+                    throw Error(
+                        instruction.Line,
+                        instruction.SymbolColumn,
+                        "convert 指令需要有效的目标类型，实际为 '" +
+                        symbol + "'。");
+                }
+
+                return new Instruction(
+                    instruction.Code,
+                    (int)targetType);
+            }
+
             default:
                 return new Instruction(instruction.Code);
         }

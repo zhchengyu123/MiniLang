@@ -42,7 +42,8 @@ public static class OpCodeInfo
         new(OpCode.Call, "call", 2),
         new(OpCode.CallBuiltin, "call_builtin", 2),
         new(OpCode.Return, "return", 0),
-        new(OpCode.ReturnVoid, "return_void", 0)
+        new(OpCode.ReturnVoid, "return_void", 0),
+        new(OpCode.Convert, "convert", 1)
     ];
 
     private static readonly IReadOnlyList<OpCodeDefinition> DefinitionList =

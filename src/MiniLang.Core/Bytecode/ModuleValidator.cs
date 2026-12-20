@@ -51,7 +51,7 @@ public static class ModuleValidator
                 !TypeRefInfo.IsValueType(value.Type))
             {
                 throw Fail(
-                    "常量 " + index + " 的类型必须是 int、real、bool 或 string。");
+                    "常量 " + index + " 必须是值类型。");
             }
 
             if (value.Type == TypeRef.Real)
@@ -91,7 +91,7 @@ public static class ModuleValidator
             {
                 throw Fail(
                     "全局变量 '" + global.Name +
-                    "' 的类型必须是 int、real、bool 或 string。");
+                    "' 必须是值类型。");
             }
 
             if (!names.Add(global.Name))
@@ -170,7 +170,7 @@ public static class ModuleValidator
                 throw Fail(
                     "函数 '" + function.Name +
                     "' 的参数 " + index +
-                    " 类型必须是 int、real、bool 或 string。");
+                    " 必须是值类型。");
             }
 
             ValidateIdentifier(
@@ -200,7 +200,7 @@ public static class ModuleValidator
                 throw Fail(
                     "函数 '" + function.Name +
                     "' 的局部变量 " + index +
-                    " 类型必须是 int、real、bool 或 string。");
+                    " 必须是值类型。");
             }
 
             ValidateIdentifier(
@@ -347,6 +347,19 @@ public static class ModuleValidator
                         "函数 '" + function.Name + "' 的第 " +
                         instructionIndex + " 条 call_builtin 的实参数量与内置函数 '" +
                         builtin.Symbol + "' 的参数数量不一致。");
+                }
+
+                break;
+
+            case OpCode.Convert:
+                if (!TypeRefInfo.IsCastTarget(
+                        (TypeRef)instruction.Operand1))
+                {
+                    throw Fail(
+                        "函数 '" + function.Name + "' 的第 " +
+                        instructionIndex +
+                        " 条 convert 指令的目标类型无效：" +
+                        instruction.Operand1 + "。");
                 }
 
                 break;

@@ -143,6 +143,20 @@ public static class BytecodeSerializer
 
     private static void WriteConstant(BinaryWriter writer, Value value)
     {
+        if (TypeRefInfo.IsFixedInteger(value.Type))
+        {
+            writer.Write((byte)value.Type);
+            WriteInteger(writer, value.AsInteger());
+            return;
+        }
+
+        if (value.Type == TypeRef.Char)
+        {
+            writer.Write((byte)TypeRef.Char);
+            WriteInteger(writer, new BigInteger(value.AsChar()));
+            return;
+        }
+
         switch (value.Type)
         {
             case TypeRef.Int:
@@ -163,6 +177,18 @@ public static class BytecodeSerializer
             case TypeRef.String:
                 writer.Write((byte)TypeRef.String);
                 WriteString(writer, value.AsString());
+                break;
+
+            case TypeRef.F32:
+                writer.Write((byte)TypeRef.F32);
+                writer.Write(BitConverter.SingleToInt32Bits(
+                    (float)value.AsFloating()));
+                break;
+
+            case TypeRef.F64:
+                writer.Write((byte)TypeRef.F64);
+                writer.Write(BitConverter.DoubleToInt64Bits(
+                    value.AsFloating()));
                 break;
 
             default:
@@ -340,26 +366,73 @@ public static class BytecodeSerializer
 
     private static Value ReadConstant(ref ByteReader reader)
     {
+        int tagPosition = reader.Position;
         int tag = reader.ReadU8();
+        TypeRef type = (TypeRef)tag;
 
-        switch (tag)
+        try
         {
-            case (int)TypeRef.Int:
-                return Value.FromInt(ReadInteger(ref reader));
+            if (TypeRefInfo.IsFixedInteger(type))
+            {
+                return Value.FromFixedInteger(
+                    type,
+                    ReadInteger(ref reader));
+            }
 
-            case (int)TypeRef.Real:
-                return Value.FromReal(ReadReal(ref reader));
+            if (type == TypeRef.Char)
+            {
+                BigInteger codePoint = ReadInteger(ref reader);
 
-            case (int)TypeRef.Bool:
-                return Value.FromBool(ReadBoolean(ref reader));
+                if (codePoint < 0 ||
+                    codePoint > TypeRefInfo.MaxUnicodeCodePoint ||
+                    !TypeRefInfo.IsValidUnicodeScalar((int)codePoint))
+                {
+                    throw new BytecodeFormatException(
+                        "char 常量不是合法的 Unicode 标量值。",
+                        tagPosition);
+                }
 
-            case (int)TypeRef.String:
-                return Value.FromString(reader.ReadString());
+                return Value.FromChar((int)codePoint);
+            }
 
-            default:
-                throw new BytecodeFormatException(
-                    "未知的常量类型标签 " + tag + "。",
-                    reader.Position - 1);
+            switch (tag)
+            {
+                case (int)TypeRef.Int:
+                    return Value.FromInt(ReadInteger(ref reader));
+
+                case (int)TypeRef.Real:
+                    return Value.FromReal(ReadReal(ref reader));
+
+                case (int)TypeRef.Bool:
+                    return Value.FromBool(ReadBoolean(ref reader));
+
+                case (int)TypeRef.String:
+                    return Value.FromString(reader.ReadString());
+
+                case (int)TypeRef.F32:
+                {
+                    uint bits = reader.ReadU32();
+                    return Value.FromF32(
+                        BitConverter.Int32BitsToSingle(
+                            unchecked((int)bits)));
+                }
+
+                case (int)TypeRef.F64:
+                    return Value.FromF64(
+                        BitConverter.Int64BitsToDouble(
+                            reader.ReadI64()));
+
+                default:
+                    throw new BytecodeFormatException(
+                        "未知的常量类型标签 " + tag + "。",
+                        tagPosition);
+            }
+        }
+        catch (ArgumentOutOfRangeException exception)
+        {
+            throw new BytecodeFormatException(
+                "常量值超出类型范围：" + exception.Message,
+                tagPosition);
         }
     }
 

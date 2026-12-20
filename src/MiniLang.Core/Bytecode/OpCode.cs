@@ -30,25 +30,25 @@ public enum OpCode : byte
     /// <summary>标记全局变量已初始化；操作数：全局槽索引。</summary>
     InitGlobal = 0x07,
 
-    /// <summary>整数或实数加法。</summary>
+    /// <summary>数值加法。</summary>
     Add = 0x08,
 
-    /// <summary>整数或实数减法。</summary>
+    /// <summary>数值减法。</summary>
     Sub = 0x09,
 
-    /// <summary>整数或实数乘法。</summary>
+    /// <summary>数值乘法。</summary>
     Mul = 0x0A,
 
-    /// <summary>整数或实数除法。</summary>
+    /// <summary>数值除法。</summary>
     Div = 0x0B,
 
-    /// <summary>整数取模。</summary>
+    /// <summary>整数取模（int 或固定宽度整数）。</summary>
     Mod = 0x0C,
 
     /// <summary>数值取相反数。</summary>
     Neg = 0x0D,
 
-    /// <summary>乘方；底数为 int 或 real，指数为 int。</summary>
+    /// <summary>乘方；底数为数值，指数为整数类型。</summary>
     Pow = 0x0E,
 
     /// <summary>相等比较。</summary>
@@ -91,5 +91,8 @@ public enum OpCode : byte
     Return = 0x1B,
 
     /// <summary>从 void 函数返回。</summary>
-    ReturnVoid = 0x1C
+    ReturnVoid = 0x1C,
+
+    /// <summary>显式类型转换；操作数：目标类型编码。</summary>
+    Convert = 0x1D
 }

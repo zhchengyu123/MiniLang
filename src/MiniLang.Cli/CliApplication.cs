@@ -832,7 +832,7 @@ internal static class CliApplication
         writer.WriteLine();
         writer.WriteLine("选项:");
         writer.WriteLine(
-            "  --precision N   编译源代码时使用 N 位有效十进制数字（默认 50）");
+            "  --precision N   real 的十进制精度（默认 50），不影响 f32/f64");
         writer.WriteLine(
             "  --trace         将逐指令执行跟踪写入标准错误");
         writer.WriteLine(

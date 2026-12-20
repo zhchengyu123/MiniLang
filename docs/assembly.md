@@ -39,6 +39,7 @@
 ```
 
 设置模块的实数精度（有效十进制数字位数），必须为正整数，默认 50。
+该精度只影响 `real`，不影响 `f32`/`f64`。
 
 ### 1.2 `.entry`
 
@@ -65,6 +66,10 @@
 ```text
 .const c0: int = 42
 .const r: real = 1.5
+.const small: i8 = -128
+.const big: u128 = 340282366920938463463374607431768211455
+.const single: f32 = 0.1
+.const letter: char = 65
 .const ok: bool = true
 .const message: string = "hello"
 ```
@@ -78,6 +83,12 @@
 - `int`：任意十进制整数，可带 `+` 或 `-`；不允许小数点或指数；
 - `real`：整数、小数点形式、指数形式，或 `NaN`、`Infinity`、
   `+Infinity`、`-Infinity`；按模块精度舍入；
+- 固定宽度整数（`i8`..`i128`、`u8`..`u128`）：十进制整数，可带 `+`
+  或 `-`，必须落在类型范围内；
+- `f32`/`f64`：十进制整数、小数点形式、指数形式，或 `NaN`、`Infinity`、
+  `+Infinity`、`-Infinity`；按 IEEE 754 单精度/双精度解析，溢出报错；
+- `char`：十进制 Unicode 标量码点（例如 `65` 表示 `'A'`），必须是合法
+  标量值；汇编文本和反汇编输出都使用码点形式，而不是字符字面量；
 - `bool`：`true` 或 `false`；
 - `string`：双引号字符串，支持 `\"`、`\\`、`\n`、`\r`、`\t`、`\uXXXX`。
 
@@ -93,8 +104,8 @@ push c0
 .global counter: int
 ```
 
-按声明顺序建立全局槽。全局变量名必须唯一，类型是 `int`、`real`、`bool`
-或 `string`；全局变量没有初始值，运行时由 `init_global` 初始化。
+按声明顺序建立全局槽。全局变量名必须唯一，类型必须是任意值类型
+（不能是 `void`）；全局变量没有初始值，运行时由 `init_global` 初始化。
 
 ### 1.6 `.func` / `.local` / `.endfunc`
 
@@ -171,13 +182,15 @@ return_void
 | `add`、`sub`、`mul`、`div`、`mod`、`neg`、`pow` | 无 | 数值运算 |
 | `eq`、`ne`、`lt`、`le`、`gt`、`ge` | 无 | 比较 |
 | `not`、`i2r` | 无 | 布尔非、int 转 real |
+| `convert` | 类型名 | 显式类型转换，例如 `convert i32`、`convert char` |
 | `jump`、`jump_if_false` | 标签名 | 目标为函数内指令索引 |
 | `call` | 函数名, 参数数量 | 目标函数必须存在，数量必须匹配 |
 | `call_builtin` | 内置符号名, 参数数量 | 符号和数量必须匹配 |
 | `return`、`return_void` | 无 | 函数返回 |
 
 内置符号名与 ID 的完整对应表见 [bytecode.md](bytecode.md)，例如
-`print_int`、`abs_real`、`sqrt_real`、`to_string_int`。
+`print_int`、`print_i32`、`print_f64`、`print_char`、`abs_real`、
+`sqrt_real`、`to_string_int`、`to_string_char`。
 
 汇编器不进行静态栈类型检查。符号、索引、调用数量和内置符号会在第二遍
 解析；栈形状和实际类型由 VM 在运行时检查。因此，某些结构合法但栈类型
@@ -189,6 +202,12 @@ return_void
 - `real` 常量支持 `.5`、`1.`、`1.25`、`1e3`、`-1.5e-3`，以及
   `NaN`、`Infinity`、`+Infinity`、`-Infinity`；解析时按 `.precision`
   舍入（默认 50）；
+- 固定宽度整数常量解析十进制整数并检查类型范围；例如 `-128` 只对
+  `i8` 及更宽的有符号类型合法；
+- `f32`/`f64` 常量使用十进制或指数形式以及 `NaN`/`Infinity` 形式；
+  解析为对应 IEEE 754 值，超出浮点范围的有限字面量报错；
+- `char` 常量使用十进制码点，范围是 `0..0x10FFFF` 且排除代理码点
+  `0xD800..0xDFFF`；
 - `bool` 只接受小写 `true`、`false`；
 - `string` 和 `.file` 路径使用双引号；支持的转义为
   `\"`、`\\`、`\n`、`\r`、`\t`、`\uXXXX`；
@@ -241,7 +260,9 @@ return_void
   `\"`、`\\`，其余字符使用大写十六进制 `\uXXXX`（例如换行是
   `\u000A`）；
 - `real` 常量使用与 `toString(real)` / `print(real)` 相同的格式；
-  `int` 使用十进制，`bool` 使用 `true`/`false`。
+  `int` 和固定宽度整数使用十进制，固定宽度浮点使用能够唯一还原该值的
+  最短十进制表示（有限整数值补 `.0`），`char` 使用十进制码点，
+  `bool` 使用 `true`/`false`。
 
 因此，对于任意合法模块 `M`，`Assemble(Disassemble(M))` 应产生与 `M`
 等价的数据；对于规范文本 `T`，`Disassemble(Assemble(T))` 应等于 `T`。

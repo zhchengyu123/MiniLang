@@ -10,6 +10,7 @@ namespace MiniLang.Core.Bytecode;
 /// - jump/jump_if_false：目标指令索引；
 /// - call：函数索引、实参数量；
 /// - call_builtin：内置函数 ID、实参数量；
+/// - convert：目标类型编码；
 /// - 其余指令：没有操作数，两个字段必须为 0。
 /// </summary>
 public readonly record struct Instruction(
@@ -19,6 +20,13 @@ public readonly record struct Instruction(
 {
     public override string ToString()
     {
+        if (Code == OpCode.Convert &&
+            TypeRefInfo.IsCastTarget((TypeRef)Operand1))
+        {
+            return "convert " +
+                TypeRefInfo.ToKeyword((TypeRef)Operand1);
+        }
+
         if (!OpCodeInfo.TryGetDefinition(Code, out OpCodeDefinition definition))
         {
             return "opcode_" + (byte)Code;

@@ -220,6 +220,135 @@ public sealed class VmTests
     }
 
     [Fact]
+    public void Vm_FixedWidthIntegersAndConversions()
+    {
+        const string source = """
+            fn add32(a: i32, b: i32) -> i32 {
+                return a + b;
+            }
+            fn choose(flag: bool) -> char {
+                if (flag) {
+                    return 'A';
+                }
+                return 'B';
+            }
+            var a: u8 = 200u8;
+            print(a + 20u8);
+            print(a - 50u8);
+            print(7u8 * 9u8);
+            print(a / 7u8);
+            print(a % 7u8);
+            print(-128i8);
+            print(int(i8(-128)));
+            print(u64(18446744073709551615u64));
+            print(i128(170141183460469231731687303715884105727));
+            print(u128(340282366920938463463374607431768211455));
+            print(f64(42));
+            print(i32(f64(3.9)));
+            print(int(f64(-3.9)));
+            print(int(char('A')));
+            print(char(66));
+            print(2i8 ** 6);
+            print(2i32 ** 3i32);
+            print(2.0f64 ** 3i32);
+            print(8i8 / 3i8);
+            print(-8i8 % 3i8);
+            print(add32(40i32, 2i32));
+            print(choose(true));
+            print(i16(u8(200)));
+            print(toString(1.5f32));
+            """;
+
+        Assert.Equal(
+            "220\n150\n63\n28\n4\n-128\n-128\n" +
+            "18446744073709551615\n" +
+            "170141183460469231731687303715884105727\n" +
+            "340282366920938463463374607431768211455\n" +
+            "42.0\n3\n-3\n65\nB\n64\n8\n8.0\n2\n-2\n42\nA\n200\n1.5\n",
+            Run(source));
+    }
+
+    [Fact]
+    public void Vm_FixedFloatsAndChars()
+    {
+        const string source = """
+            print(f32(1.0f32) / 3.0f32);
+            print(f64(0.1f32));
+            print(f64(1.0) / 3.0f64);
+            print(f64(2.0) ** -1);
+            print(f32(2.0f32) ** 10);
+            print(0.0f64 / 0.0f64);
+            print(1.0f64 / 0.0f64);
+            var n: f64 = 0.0f64 / 0.0f64;
+            print(n == n);
+            print(n != n);
+            print(n < 1.0f64);
+            var z: f64 = -0.0f64;
+            print(z);
+            print(z == 0.0f64);
+            print(1.0f64 / z);
+            print(real(f32(0.1f32)));
+            var a: char = 'A';
+            var b: char = 'B';
+            print(a);
+            print(toString(a));
+            print(a < b);
+            print(int('😀'));
+            print('😀');
+            print(char(65));
+            """;
+
+        Assert.Equal(
+            "0.33333334\n" +
+            "0.10000000149011612\n" +
+            "0.3333333333333333\n" +
+            "0.5\n" +
+            "1024.0\n" +
+            "NaN\n" +
+            "Infinity\n" +
+            "false\n" +
+            "true\n" +
+            "false\n" +
+            "-0.0\n" +
+            "true\n" +
+            "-Infinity\n" +
+            "0.10000000149011612\n" +
+            "A\n" +
+            "A\n" +
+            "true\n" +
+            "128512\n" +
+            "😀\n" +
+            "A\n",
+            Run(source));
+    }
+
+    [Fact]
+    public void Vm_FixedWidthRuntimeErrors()
+    {
+        (string Source, string Message)[] cases =
+        [
+            ("print(127i8 + 1i8);", "超出 i8"),
+            ("print(u8(0) - 1u8);", "超出 u8"),
+            ("print(i8(-128) / -1i8);", "超出 i8"),
+            ("print(2i8 ** 8);", "超出 i8"),
+            ("print(i8(128));", "超出 i8"),
+            ("print(u8(-1));", "超出 u8"),
+            ("print(i8(128.0f64));", "超出 i8"),
+            ("print(-(-128i8));", "超出 i8"),
+            ("print(int(1.0f64 / 0.0f64));", "非有限"),
+            ("print(char(55296));", "Unicode 标量"),
+            ("print(u8(char(256)));", "超出 u8"),
+            ("print(f64(10) ** 1000001);", "资源限制")
+        ];
+
+        foreach ((string source, string message) in cases)
+        {
+            VmRuntimeException error = RunError(source);
+            Assert.Contains(message, error.ErrorMessage);
+        }
+    }
+
+    [Fact]
     public void Vm_IfElseAndInferredReturnType()
     {
         const string source = """

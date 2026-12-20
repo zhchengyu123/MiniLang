@@ -306,12 +306,23 @@ public static class MiniLangDisassembler
                 instruction.Operand2.ToString(
                     CultureInfo.InvariantCulture),
 
+            OpCode.Convert =>
+                mnemonic + " " +
+                TypeRefInfo.ToKeyword(
+                    (TypeRef)instruction.Operand1),
+
             _ => mnemonic
         };
     }
 
     private static string FormatConstantValue(Value value)
     {
+        if (TypeRefInfo.IsFixedInteger(value.Type))
+        {
+            return value.AsInteger().ToString(
+                CultureInfo.InvariantCulture);
+        }
+
         return value.Type switch
         {
             TypeRef.Int => value.AsInt().ToString(
@@ -320,6 +331,9 @@ public static class MiniLangDisassembler
             TypeRef.Bool => value.AsBool() ? "true" : "false",
             TypeRef.String => FormatStringLiteral(
                 value.AsString()),
+            TypeRef.F32 or TypeRef.F64 => value.ToString(),
+            TypeRef.Char => value.AsChar().ToString(
+                CultureInfo.InvariantCulture),
             _ => throw new InvalidOperationException(
                 "常量值类型无效。")
         };

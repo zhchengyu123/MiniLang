@@ -30,6 +30,95 @@ public sealed class CoreTypesTests
     }
 
     [Fact]
+    public void TypeRefInfo_DescribesFixedWidthTypesAndConversions()
+    {
+        (string Keyword, TypeRef Type)[] types =
+        [
+            ("i8", TypeRef.I8),
+            ("i16", TypeRef.I16),
+            ("i32", TypeRef.I32),
+            ("i64", TypeRef.I64),
+            ("i128", TypeRef.I128),
+            ("u8", TypeRef.U8),
+            ("u16", TypeRef.U16),
+            ("u32", TypeRef.U32),
+            ("u64", TypeRef.U64),
+            ("u128", TypeRef.U128),
+            ("f32", TypeRef.F32),
+            ("f64", TypeRef.F64),
+            ("char", TypeRef.Char)
+        ];
+
+        Assert.Equal((int)TypeRef.I8, 5);
+        Assert.Equal((int)TypeRef.Char, 17);
+
+        foreach ((string keyword, TypeRef type) in types)
+        {
+            Assert.True(TypeRefInfo.IsValid(type));
+            Assert.True(TypeRefInfo.IsValueType(type));
+            Assert.Equal(keyword, TypeRefInfo.ToKeyword(type));
+            Assert.True(TypeRefInfo.TryParseKeyword(keyword, out TypeRef parsed));
+            Assert.Equal(type, parsed);
+        }
+
+        Assert.True(TypeRefInfo.IsFixedInteger(TypeRef.I64));
+        Assert.True(TypeRefInfo.IsInteger(TypeRef.Int));
+        Assert.True(TypeRefInfo.IsInteger(TypeRef.U128));
+        Assert.False(TypeRefInfo.IsInteger(TypeRef.Char));
+        Assert.True(TypeRefInfo.IsSignedInteger(TypeRef.I8));
+        Assert.False(TypeRefInfo.IsSignedInteger(TypeRef.U8));
+        Assert.True(TypeRefInfo.IsUnsignedInteger(TypeRef.U8));
+        Assert.True(TypeRefInfo.IsFloat(TypeRef.F32));
+        Assert.True(TypeRefInfo.IsFloat(TypeRef.F64));
+        Assert.False(TypeRefInfo.IsFloat(TypeRef.Int));
+        Assert.True(TypeRefInfo.IsNumeric(TypeRef.F64));
+        Assert.False(TypeRefInfo.IsNumeric(TypeRef.Char));
+
+        Assert.True(TypeRefInfo.TryGetFixedIntegerRange(
+            TypeRef.I8,
+            out BigInteger min,
+            out BigInteger max));
+        Assert.Equal(new BigInteger(-128), min);
+        Assert.Equal(new BigInteger(127), max);
+
+        Assert.True(TypeRefInfo.TryGetFixedIntegerRange(
+            TypeRef.U128,
+            out min,
+            out max));
+        Assert.Equal(BigInteger.Zero, min);
+        Assert.Equal((BigInteger.One << 128) - BigInteger.One, max);
+        Assert.False(TypeRefInfo.TryGetFixedIntegerRange(
+            TypeRef.Int,
+            out _,
+            out _));
+
+        Assert.True(TypeRefInfo.CanExplicitConvert(
+            TypeRef.Int,
+            TypeRef.I8));
+        Assert.True(TypeRefInfo.CanExplicitConvert(
+            TypeRef.F64,
+            TypeRef.U128));
+        Assert.True(TypeRefInfo.CanExplicitConvert(
+            TypeRef.Char,
+            TypeRef.I32));
+        Assert.True(TypeRefInfo.CanExplicitConvert(
+            TypeRef.U8,
+            TypeRef.Char));
+        Assert.False(TypeRefInfo.CanExplicitConvert(
+            TypeRef.Char,
+            TypeRef.F64));
+        Assert.False(TypeRefInfo.CanExplicitConvert(
+            TypeRef.Bool,
+            TypeRef.Int));
+
+        Assert.True(TypeRefInfo.IsValidUnicodeScalar('A'));
+        Assert.True(TypeRefInfo.IsValidUnicodeScalar(0x10FFFF));
+        Assert.False(TypeRefInfo.IsValidUnicodeScalar(0xD800));
+        Assert.False(TypeRefInfo.IsValidUnicodeScalar(0x110000));
+        Assert.False(TypeRefInfo.IsValidUnicodeScalar(-1));
+    }
+
+    [Fact]
     public void IdentifierRules_AcceptModuleAndAssemblyNames()
     {
         Assert.True(IdentifierRules.IsValidIdentifier("abc"));
@@ -91,10 +180,47 @@ public sealed class CoreTypesTests
     }
 
     [Fact]
+    public void Value_SupportsFixedWidthTypesAndChar()
+    {
+        Value i8 = Value.FromFixedInteger(TypeRef.I8, -128);
+        Value u8 = Value.FromFixedInteger(TypeRef.U8, 255);
+        Value f32 = Value.FromF32(0.1f);
+        Value f64 = Value.FromF64(1.0);
+        Value ch = Value.FromChar(65);
+
+        Assert.Equal(TypeRef.I8, i8.Type);
+        Assert.Equal(new BigInteger(-128), i8.AsInteger());
+        Assert.Equal("-128", i8.ToString());
+        Assert.Equal("255", u8.ToString());
+        Assert.Equal((double)0.1f, f32.AsFloating());
+        Assert.Equal("0.1", f32.ToString());
+        Assert.Equal("1.0", f64.ToString());
+        Assert.Equal("A", ch.ToString());
+        Assert.Equal(65, ch.AsChar());
+
+        Assert.Equal("NaN", Value.FromF32(float.NaN).ToString());
+        Assert.Equal("Infinity", Value.FromF64(double.PositiveInfinity).ToString());
+        Assert.Equal("-Infinity", Value.FromF64(double.NegativeInfinity).ToString());
+        Assert.NotEqual(Value.FromF64(0.0), Value.FromF64(-0.0));
+        Assert.Equal(Value.FromF64(-0.0), Value.FromF64(-0.0));
+
+        Assert.Throws<ArgumentOutOfRangeException>(
+            () => Value.FromFixedInteger(TypeRef.I8, 128));
+        Assert.Throws<ArgumentOutOfRangeException>(
+            () => Value.FromFixedInteger(TypeRef.U8, -1));
+        Assert.Throws<ArgumentException>(
+            () => Value.FromFixedInteger(TypeRef.Int, 1));
+        Assert.Throws<ArgumentOutOfRangeException>(
+            () => Value.FromChar(0xD800));
+        Assert.Throws<InvalidOperationException>(() => i8.AsFloating());
+        Assert.Throws<InvalidOperationException>(() => f32.AsInteger());
+    }
+
+    [Fact]
     public void BuiltinCatalog_ContainsStableIdsAndSymbols()
     {
-        Assert.Equal(14, BuiltinCatalog.All.Count);
-        Assert.Equal(14, BuiltinCatalog.All.Select(item => item.Id).Distinct().Count());
+        Assert.Equal(40, BuiltinCatalog.All.Count);
+        Assert.Equal(40, BuiltinCatalog.All.Select(item => item.Id).Distinct().Count());
 
         string[] expectedSymbols =
         [
@@ -111,7 +237,33 @@ public sealed class CoreTypesTests
             "to_real_int",
             "to_string_int",
             "to_string_real",
-            "to_string_bool"
+            "to_string_bool",
+            "print_i8",
+            "print_i16",
+            "print_i32",
+            "print_i64",
+            "print_i128",
+            "print_u8",
+            "print_u16",
+            "print_u32",
+            "print_u64",
+            "print_u128",
+            "print_f32",
+            "print_f64",
+            "print_char",
+            "to_string_i8",
+            "to_string_i16",
+            "to_string_i32",
+            "to_string_i64",
+            "to_string_i128",
+            "to_string_u8",
+            "to_string_u16",
+            "to_string_u32",
+            "to_string_u64",
+            "to_string_u128",
+            "to_string_f32",
+            "to_string_f64",
+            "to_string_char"
         ];
 
         Assert.Equal(
@@ -130,8 +282,8 @@ public sealed class CoreTypesTests
         Assert.Equal(TypeRef.Real, sqrt.ParameterTypes[0]);
         Assert.Equal(TypeRef.Real, sqrt.ReturnType);
 
-        Assert.Equal(4, BuiltinCatalog.FindOverloads("print").Count);
-        Assert.Equal(3, BuiltinCatalog.FindOverloads("toString").Count);
+        Assert.Equal(17, BuiltinCatalog.FindOverloads("print").Count);
+        Assert.Equal(16, BuiltinCatalog.FindOverloads("toString").Count);
         Assert.Empty(BuiltinCatalog.FindOverloads("notBuiltin"));
         Assert.False(BuiltinCatalog.TryGetById((BuiltinId)999, out _));
         Assert.Throws<ArgumentOutOfRangeException>(
@@ -141,20 +293,23 @@ public sealed class CoreTypesTests
     [Fact]
     public void OpCodeInfo_MapsMnemonicsAndOperandCounts()
     {
-        Assert.Equal(29, OpCodeInfo.All.Count);
+        Assert.Equal(30, OpCodeInfo.All.Count);
         Assert.Equal((byte)0x00, (byte)OpCode.Push);
         Assert.Equal((byte)0x0E, (byte)OpCode.Pow);
         Assert.Equal((byte)0x16, (byte)OpCode.IntToReal);
         Assert.Equal((byte)0x19, (byte)OpCode.Call);
         Assert.Equal((byte)0x1A, (byte)OpCode.CallBuiltin);
         Assert.Equal((byte)0x1C, (byte)OpCode.ReturnVoid);
+        Assert.Equal((byte)0x1D, (byte)OpCode.Convert);
 
         Assert.Equal(1, OpCodeInfo.OperandCount(OpCode.Push));
         Assert.Equal(0, OpCodeInfo.OperandCount(OpCode.Add));
         Assert.Equal(2, OpCodeInfo.OperandCount(OpCode.Call));
         Assert.Equal(2, OpCodeInfo.OperandCount(OpCode.CallBuiltin));
+        Assert.Equal(1, OpCodeInfo.OperandCount(OpCode.Convert));
         Assert.Equal("i2r", OpCodeInfo.GetMnemonic(OpCode.IntToReal));
         Assert.Equal("call_builtin", OpCodeInfo.GetMnemonic(OpCode.CallBuiltin));
+        Assert.Equal("convert", OpCodeInfo.GetMnemonic(OpCode.Convert));
 
         Assert.True(OpCodeInfo.TryParseMnemonic("jump_if_false", out OpCode jump));
         Assert.Equal(OpCode.JumpIfFalse, jump);

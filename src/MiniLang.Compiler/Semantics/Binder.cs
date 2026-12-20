@@ -730,11 +730,14 @@ internal sealed class Binder
         {
             IntLiteralExpression integer => BindIntLiteral(integer),
             RealLiteralExpression real => BindRealLiteral(real),
+            CharLiteralExpression character => BindCharLiteral(character),
             BoolLiteralExpression => TypeRef.Bool,
             StringLiteralExpression => TypeRef.String,
             IdentifierExpression identifier => BindIdentifier(identifier),
             UnaryExpression unary => BindUnaryExpression(unary),
             BinaryExpression binary => BindBinaryExpression(binary),
+            ConversionExpression conversion =>
+                BindConversionExpression(conversion),
             CallExpression call => BindCallExpression(call),
             _ => throw new InvalidOperationException(
                 "未知的表达式节点。")
@@ -750,7 +753,7 @@ internal sealed class Binder
         {
             literal.Value = BigInteger.Parse(
                 literal.Text,
-                NumberStyles.None,
+                NumberStyles.AllowLeadingSign,
                 CultureInfo.InvariantCulture);
         }
         catch (FormatException)
@@ -760,11 +763,49 @@ internal sealed class Binder
                 "无效的整数常量 '" + literal.Text + "'。");
         }
 
-        return TypeRef.Int;
+        TypeRef type = literal.FixedType ?? TypeRef.Int;
+
+        if (type != TypeRef.Int)
+        {
+            if (!TypeRefInfo.TryGetFixedIntegerRange(
+                    type,
+                    out BigInteger min,
+                    out BigInteger max))
+            {
+                throw Error(
+                    literal.Location,
+                    "整数常量不能使用类型 '" + TypeName(type) + "'。");
+            }
+
+            if (literal.Value < min || literal.Value > max)
+            {
+                throw Error(
+                    literal.Location,
+                    "整数常量 '" + literal.Text +
+                    "' 超出 " + TypeName(type) + " 的范围。");
+            }
+        }
+
+        return type;
     }
 
     private TypeRef BindRealLiteral(RealLiteralExpression literal)
     {
+        TypeRef type = literal.FixedType ?? TypeRef.Real;
+
+        if (type == TypeRef.F32 || type == TypeRef.F64)
+        {
+            ParseFixedFloatLiteral(literal, type);
+            return type;
+        }
+
+        if (type != TypeRef.Real)
+        {
+            throw Error(
+                literal.Location,
+                "实数常量不能使用类型 '" + TypeName(type) + "'。");
+        }
+
         try
         {
             literal.Value = BigReal.Parse(literal.Text, _realContext);
@@ -783,6 +824,77 @@ internal sealed class Binder
         }
 
         return TypeRef.Real;
+    }
+
+    private static void ParseFixedFloatLiteral(
+        RealLiteralExpression literal,
+        TypeRef type)
+    {
+        if (type == TypeRef.F32)
+        {
+            if (!float.TryParse(
+                    literal.Text,
+                    NumberStyles.Float,
+                    CultureInfo.InvariantCulture,
+                    out float value) ||
+                float.IsInfinity(value))
+            {
+                throw Error(
+                    literal.Location,
+                    "f32 常量 '" + literal.Text + "' 无效或超出范围。");
+            }
+
+            literal.FloatingValue = value;
+            return;
+        }
+
+        if (!double.TryParse(
+                literal.Text,
+                NumberStyles.Float,
+                CultureInfo.InvariantCulture,
+                out double doubleValue) ||
+            double.IsInfinity(doubleValue))
+        {
+            throw Error(
+                literal.Location,
+                "f64 常量 '" + literal.Text + "' 无效或超出范围。");
+        }
+
+        literal.FloatingValue = doubleValue;
+    }
+
+    private static TypeRef BindCharLiteral(CharLiteralExpression literal)
+    {
+        if (!TypeRefInfo.IsValidUnicodeScalar(literal.Value))
+        {
+            throw Error(
+                literal.Location,
+                "字符字面量不是合法的 Unicode 标量值。");
+        }
+
+        return TypeRef.Char;
+    }
+
+    private TypeRef BindConversionExpression(
+        ConversionExpression expression)
+    {
+        TypeRef operandType = BindExpression(expression.Operand);
+        RequireValue(
+            operandType,
+            expression.Operand.Location,
+            "类型转换操作数");
+
+        if (!TypeRefInfo.CanExplicitConvert(
+                operandType,
+                expression.TargetType))
+        {
+            throw Error(
+                expression.Location,
+                "不能把 " + TypeName(operandType) +
+                " 转换为 " + TypeName(expression.TargetType) + "。");
+        }
+
+        return expression.TargetType;
     }
 
     private TypeRef BindIdentifier(IdentifierExpression expression)
@@ -818,11 +930,12 @@ internal sealed class Binder
         switch (expression.Operator)
         {
             case UnaryOperator.Negate:
-                if (!IsNumeric(operandType))
+                if (!TypeRefInfo.IsNumeric(operandType) ||
+                    TypeRefInfo.IsUnsignedInteger(operandType))
                 {
                     throw Error(
                         expression.Location,
-                        "一元负号需要 int 或 real 操作数，实际为 " +
+                        "一元负号需要带符号的数值操作数，实际为 " +
                         TypeName(operandType) + "。");
                 }
 
@@ -865,11 +978,14 @@ internal sealed class Binder
             case BinaryOperator.Subtract:
             case BinaryOperator.Multiply:
             case BinaryOperator.Divide:
-                if (!IsNumeric(leftType) || !IsNumeric(rightType))
+                if (!TypeRefInfo.IsNumeric(leftType) ||
+                    !TypeRefInfo.IsNumeric(rightType) ||
+                    !(leftType == rightType ||
+                      IsIntRealPair(leftType, rightType)))
                 {
                     throw Error(
                         expression.OperatorLocation,
-                        "算术运算符需要 int 或 real 操作数，实际为 " +
+                        "算术运算符需要两个相同类型的数值操作数，或 int 与 real，实际为 " +
                         TypeName(leftType) + " 和 " +
                         TypeName(rightType) + "。");
                 }
@@ -877,33 +993,35 @@ internal sealed class Binder
                 return leftType == TypeRef.Real ||
                        rightType == TypeRef.Real
                     ? TypeRef.Real
-                    : TypeRef.Int;
+                    : leftType;
 
             case BinaryOperator.Modulo:
-                if (leftType != TypeRef.Int ||
-                    rightType != TypeRef.Int)
+                if (!TypeRefInfo.IsInteger(leftType) ||
+                    leftType != rightType)
                 {
                     throw Error(
                         expression.OperatorLocation,
-                        "% 运算符的两个操作数都必须是 int。");
+                        "% 运算符需要两个相同类型的整数操作数，实际为 " +
+                        TypeName(leftType) + " 和 " +
+                        TypeName(rightType) + "。");
                 }
 
-                return TypeRef.Int;
+                return leftType;
 
             case BinaryOperator.Power:
-                if (!IsNumeric(leftType))
+                if (!TypeRefInfo.IsNumeric(leftType))
                 {
                     throw Error(
                         expression.OperatorLocation,
-                        "** 的底数必须是 int 或 real，实际为 " +
+                        "** 的底数必须是数值类型，实际为 " +
                         TypeName(leftType) + "。");
                 }
 
-                if (rightType != TypeRef.Int)
+                if (!TypeRefInfo.IsInteger(rightType))
                 {
                     throw Error(
                         expression.OperatorLocation,
-                        "** 的指数必须是 int，实际为 " +
+                        "** 的指数必须是整数类型，实际为 " +
                         TypeName(rightType) + "。");
                 }
 
@@ -912,14 +1030,14 @@ internal sealed class Binder
             case BinaryOperator.Equal:
             case BinaryOperator.NotEqual:
                 if (leftType == rightType ||
-                    (IsNumeric(leftType) && IsNumeric(rightType)))
+                    IsIntRealPair(leftType, rightType))
                 {
                     return TypeRef.Bool;
                 }
 
                 throw Error(
                     expression.OperatorLocation,
-                    "相等比较两侧必须类型相同，或同为 int/real 数值，实际为 " +
+                    "相等比较两侧必须类型相同，或一侧为 int 另一侧为 real，实际为 " +
                     TypeName(leftType) + " 和 " +
                     TypeName(rightType) + "。");
 
@@ -927,11 +1045,14 @@ internal sealed class Binder
             case BinaryOperator.LessOrEqual:
             case BinaryOperator.Greater:
             case BinaryOperator.GreaterOrEqual:
-                if (!IsNumeric(leftType) || !IsNumeric(rightType))
+                if (!(leftType == rightType &&
+                      (TypeRefInfo.IsNumeric(leftType) ||
+                       leftType == TypeRef.Char)) &&
+                    !IsIntRealPair(leftType, rightType))
                 {
                     throw Error(
                         expression.OperatorLocation,
-                        "大小比较需要 int 或 real 操作数，实际为 " +
+                        "大小比较需要两个相同类型的数值/char 操作数，或 int 与 real，实际为 " +
                         TypeName(leftType) + " 和 " +
                         TypeName(rightType) + "。");
                 }
@@ -1232,7 +1353,7 @@ internal sealed class Binder
         {
             throw Error(
                 location,
-                context + "必须是 int、real、bool 或 string，不能是 void。");
+                context + "必须是值类型，不能是 void。");
         }
     }
 
@@ -1261,9 +1382,12 @@ internal sealed class Binder
                (from == TypeRef.Int && to == TypeRef.Real);
     }
 
-    private static bool IsNumeric(TypeRef type)
+    private static bool IsIntRealPair(
+        TypeRef left,
+        TypeRef right)
     {
-        return type == TypeRef.Int || type == TypeRef.Real;
+        return (left == TypeRef.Int && right == TypeRef.Real) ||
+               (left == TypeRef.Real && right == TypeRef.Int);
     }
 
     private static bool IsReservedName(string name)

@@ -30,6 +30,11 @@ public sealed class ExamplesTests
         (
             "control.ml",
             "16\n3\n2\n1\n"
+        ),
+        (
+            "fixed_types.ml",
+            "120\n127\n250\n1.5\n0.3333333333333333\n" +
+            "A\nA\n127.0\n"
         )
     ];
 

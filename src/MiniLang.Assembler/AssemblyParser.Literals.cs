@@ -117,6 +117,52 @@ internal sealed partial class AssemblyParser
         IReadOnlyList<AssemblyToken> tokens = line.Tokens;
         int lineNumber = line.LineNumber;
 
+        if (TypeRefInfo.IsFixedInteger(type))
+        {
+            int column = TokenAt(tokens, index).Column;
+            BigInteger value = ParseIntegerLiteral(
+                tokens,
+                ref index,
+                lineNumber);
+
+            TypeRefInfo.TryGetFixedIntegerRange(
+                type,
+                out BigInteger min,
+                out BigInteger max);
+
+            if (value < min || value > max)
+            {
+                throw Error(
+                    lineNumber,
+                    column,
+                    TypeRefInfo.ToKeyword(type) +
+                    " 常量超出范围。");
+            }
+
+            return Value.FromFixedInteger(type, value);
+        }
+
+        if (type == TypeRef.Char)
+        {
+            int column = TokenAt(tokens, index).Column;
+            BigInteger value = ParseIntegerLiteral(
+                tokens,
+                ref index,
+                lineNumber);
+
+            if (value < 0 ||
+                value > TypeRefInfo.MaxUnicodeCodePoint ||
+                !TypeRefInfo.IsValidUnicodeScalar((int)value))
+            {
+                throw Error(
+                    lineNumber,
+                    column,
+                    "char 常量必须是合法的 Unicode 标量码点。");
+            }
+
+            return Value.FromChar((int)value);
+        }
+
         switch (type)
         {
             case TypeRef.Int:
@@ -127,6 +173,18 @@ internal sealed partial class AssemblyParser
 
             case TypeRef.Real:
                 return Value.FromReal(ParseRealLiteral(
+                    tokens,
+                    ref index,
+                    lineNumber));
+
+            case TypeRef.F32:
+                return Value.FromF32(ParseF32Literal(
+                    tokens,
+                    ref index,
+                    lineNumber));
+
+            case TypeRef.F64:
+                return Value.FromF64(ParseF64Literal(
                     tokens,
                     ref index,
                     lineNumber));
@@ -171,14 +229,14 @@ internal sealed partial class AssemblyParser
             ref index,
             AssemblyTokenKind.Number,
             lineNumber,
-            "int 常量需要一个十进制整数字面量。");
+            "整数常量需要一个十进制整数字面量。");
 
         if (!IsAsciiDigitsOnly(numberToken.Text))
         {
             throw Error(
                 lineNumber,
                 numberToken.Column,
-                "int 常量必须是十进制整数，不能包含小数点或指数。");
+                "整数常量必须是十进制整数，不能包含小数点或指数。");
         }
 
         BigInteger value;
@@ -195,7 +253,7 @@ internal sealed partial class AssemblyParser
             throw Error(
                 lineNumber,
                 numberToken.Column,
-                "int 常量格式无效。");
+                "整数常量格式无效。");
         }
 
         return negative ? -value : value;
@@ -206,8 +264,126 @@ internal sealed partial class AssemblyParser
         ref int index,
         int lineNumber)
     {
+        string text = ReadRealLiteralText(
+            tokens,
+            ref index,
+            lineNumber,
+            out int column);
+
+        try
+        {
+            return BigReal.Parse(
+                text,
+                new RealContext(_precision));
+        }
+        catch (FormatException exception)
+        {
+            throw Error(
+                lineNumber,
+                column,
+                "浮点常量字面量无效：" + exception.Message);
+        }
+        catch (BigRealException exception)
+        {
+            throw Error(
+                lineNumber,
+                column,
+                "浮点常量字面量无效：" + exception.Message);
+        }
+    }
+
+    private float ParseF32Literal(
+        IReadOnlyList<AssemblyToken> tokens,
+        ref int index,
+        int lineNumber)
+    {
+        string text = ReadRealLiteralText(
+            tokens,
+            ref index,
+            lineNumber,
+            out int column);
+
+        if (text == "NaN")
+        {
+            return float.NaN;
+        }
+
+        if (text is "Infinity" or "+Infinity")
+        {
+            return float.PositiveInfinity;
+        }
+
+        if (text == "-Infinity")
+        {
+            return float.NegativeInfinity;
+        }
+
+        if (!float.TryParse(
+                text,
+                NumberStyles.Float,
+                CultureInfo.InvariantCulture,
+                out float value) ||
+            float.IsInfinity(value))
+        {
+            throw Error(
+                lineNumber,
+                column,
+                "f32 常量字面量无效或超出范围：" + text);
+        }
+
+        return value;
+    }
+
+    private double ParseF64Literal(
+        IReadOnlyList<AssemblyToken> tokens,
+        ref int index,
+        int lineNumber)
+    {
+        string text = ReadRealLiteralText(
+            tokens,
+            ref index,
+            lineNumber,
+            out int column);
+
+        if (text == "NaN")
+        {
+            return double.NaN;
+        }
+
+        if (text is "Infinity" or "+Infinity")
+        {
+            return double.PositiveInfinity;
+        }
+
+        if (text == "-Infinity")
+        {
+            return double.NegativeInfinity;
+        }
+
+        if (!double.TryParse(
+                text,
+                NumberStyles.Float,
+                CultureInfo.InvariantCulture,
+                out double value) ||
+            double.IsInfinity(value))
+        {
+            throw Error(
+                lineNumber,
+                column,
+                "f64 常量字面量无效或超出范围：" + text);
+        }
+
+        return value;
+    }
+
+    private string ReadRealLiteralText(
+        IReadOnlyList<AssemblyToken> tokens,
+        ref int index,
+        int lineNumber,
+        out int column)
+    {
         AssemblyToken first = TokenAt(tokens, index);
-        string text;
+        column = first.Column;
 
         if (first.Kind == AssemblyTokenKind.Plus ||
             first.Kind == AssemblyTokenKind.Minus)
@@ -222,47 +398,24 @@ internal sealed partial class AssemblyParser
                 throw Error(
                     lineNumber,
                     next.Column,
-                    "real 常量字面量无效。");
+                    "浮点常量字面量无效。");
             }
 
-            text = signed.Text + next.Text;
             index++;
-        }
-        else
-        {
-            if (first.Kind != AssemblyTokenKind.Number &&
-                first.Kind != AssemblyTokenKind.Identifier)
-            {
-                throw Error(
-                    lineNumber,
-                    first.Column,
-                    "real 常量字面量无效。");
-            }
-
-            text = first.Text;
-            index++;
+            return signed.Text + next.Text;
         }
 
-        try
-        {
-            return BigReal.Parse(
-                text,
-                new RealContext(_precision));
-        }
-        catch (FormatException exception)
+        if (first.Kind != AssemblyTokenKind.Number &&
+            first.Kind != AssemblyTokenKind.Identifier)
         {
             throw Error(
                 lineNumber,
                 first.Column,
-                "real 常量字面量无效：" + exception.Message);
+                "浮点常量字面量无效。");
         }
-        catch (BigRealException exception)
-        {
-            throw Error(
-                lineNumber,
-                first.Column,
-                "real 常量字面量无效：" + exception.Message);
-        }
+
+        index++;
+        return first.Text;
     }
 
     private bool ParseBoolLiteral(

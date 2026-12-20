@@ -16,13 +16,18 @@ namespace MiniLang.Vm;
 /// - 使用共享操作数栈和显式调用帧；
 /// - 全局变量和局部变量都有运行时初始化标记；
 /// - 每次运算、调用和返回都做运行时类型/栈检查；
-/// - 整数和实数运算使用 MiniLang.Numerics 的任意精度类型；
+/// - 整数使用 BigInteger，real 使用 MiniLang.Numerics 任意精度类型，
+///   f32/f64 使用 IEEE 754 单精度/双精度；
+/// - 支持显式类型转换和固定宽度范围检查；
 /// - 可选输出逐指令执行跟踪和最大执行步数限制；
 /// - 运行时错误附带活动调用栈。
 /// </summary>
 public sealed class VirtualMachine
 {
     private static readonly BigInteger MaxIntegerPowerExponent =
+        new(1_000_000);
+
+    private static readonly BigInteger MaxFloatPowerExponent =
         new(1_000_000);
 
     private readonly BytecodeModule _module;
@@ -293,6 +298,10 @@ public sealed class VirtualMachine
                 ExecuteIntToReal(frame);
                 break;
 
+            case OpCode.Convert:
+                ExecuteConvert(frame, instruction.Operand1);
+                break;
+
             case OpCode.Jump:
                 frame.InstructionIndex = instruction.Operand1;
                 break;
@@ -417,32 +426,34 @@ public sealed class VirtualMachine
     {
         (Value left, Value right) = PopBinaryOperands(frame);
 
-        if (left.Type != right.Type || !IsNumeric(left.Type))
+        if (left.Type != right.Type ||
+            !TypeRefInfo.IsNumeric(left.Type))
         {
             throw RuntimeError(
-                "算术运算需要两个相同类型的 int 或 real 操作数，实际为 " +
+                "算术运算需要两个相同类型的数值操作数，实际为 " +
                 TypeName(left.Type) + " 和 " +
                 TypeName(right.Type) + "。");
         }
 
-        if (left.Type == TypeRef.Int)
+        if (TypeRefInfo.IsInteger(left.Type))
         {
-            BigInteger leftValue = left.AsInt();
-            BigInteger rightValue = right.AsInt();
+            BigInteger leftValue = left.AsInteger();
+            BigInteger rightValue = right.AsInteger();
+            BigInteger result;
 
             switch (code)
             {
                 case OpCode.Add:
-                    Push(Value.FromInt(leftValue + rightValue));
-                    return;
+                    result = leftValue + rightValue;
+                    break;
 
                 case OpCode.Sub:
-                    Push(Value.FromInt(leftValue - rightValue));
-                    return;
+                    result = leftValue - rightValue;
+                    break;
 
                 case OpCode.Mul:
-                    Push(Value.FromInt(leftValue * rightValue));
-                    return;
+                    result = leftValue * rightValue;
+                    break;
 
                 case OpCode.Div:
                     if (rightValue.IsZero)
@@ -451,80 +462,148 @@ public sealed class VirtualMachine
                             "整数除法的除数为零。");
                     }
 
-                    Push(Value.FromInt(leftValue / rightValue));
-                    return;
+                    result = leftValue / rightValue;
+                    break;
+
+                default:
+                    throw new InvalidOperationException(
+                        "非法的算术操作码。");
             }
+
+            Push(CreateIntegerValue(left.Type, result));
+            return;
         }
 
-        BigReal leftReal = left.AsReal();
-        BigReal rightReal = right.AsReal();
-
-        try
+        if (left.Type == TypeRef.Real)
         {
-            BigReal result = code switch
+            BigReal leftReal = left.AsReal();
+            BigReal rightReal = right.AsReal();
+
+            try
             {
-                OpCode.Add => BigReal.Add(
-                    leftReal, rightReal, _context),
-                OpCode.Sub => BigReal.Subtract(
-                    leftReal, rightReal, _context),
-                OpCode.Mul => BigReal.Multiply(
-                    leftReal, rightReal, _context),
-                OpCode.Div => BigReal.Divide(
-                    leftReal, rightReal, _context),
+                BigReal result = code switch
+                {
+                    OpCode.Add => BigReal.Add(
+                        leftReal, rightReal, _context),
+                    OpCode.Sub => BigReal.Subtract(
+                        leftReal, rightReal, _context),
+                    OpCode.Mul => BigReal.Multiply(
+                        leftReal, rightReal, _context),
+                    OpCode.Div => BigReal.Divide(
+                        leftReal, rightReal, _context),
+                    _ => throw new InvalidOperationException(
+                        "非法的算术操作码。")
+                };
+
+                Push(Value.FromReal(result));
+            }
+            catch (BigRealException exception)
+            {
+                throw RuntimeError(exception.Message);
+            }
+
+            return;
+        }
+
+        if (left.Type == TypeRef.F32)
+        {
+            float leftValue = (float)left.AsFloating();
+            float rightValue = (float)right.AsFloating();
+            float result = code switch
+            {
+                OpCode.Add => leftValue + rightValue,
+                OpCode.Sub => leftValue - rightValue,
+                OpCode.Mul => leftValue * rightValue,
+                OpCode.Div => leftValue / rightValue,
                 _ => throw new InvalidOperationException(
                     "非法的算术操作码。")
             };
 
-            Push(Value.FromReal(result));
+            Push(Value.FromF32(result));
+            return;
         }
-        catch (BigRealException exception)
+
+        if (left.Type == TypeRef.F64)
         {
-            throw RuntimeError(exception.Message);
+            double leftValue = left.AsFloating();
+            double rightValue = right.AsFloating();
+            double result = code switch
+            {
+                OpCode.Add => leftValue + rightValue,
+                OpCode.Sub => leftValue - rightValue,
+                OpCode.Mul => leftValue * rightValue,
+                OpCode.Div => leftValue / rightValue,
+                _ => throw new InvalidOperationException(
+                    "非法的算术操作码。")
+            };
+
+            Push(Value.FromF64(result));
+            return;
         }
+
+        throw RuntimeError(
+            "算术运算不支持类型 " + TypeName(left.Type) + "。");
     }
 
     private void ExecuteModulo(CallFrame frame)
     {
         (Value left, Value right) = PopBinaryOperands(frame);
 
-        if (left.Type != TypeRef.Int ||
-            right.Type != TypeRef.Int)
+        if (left.Type != right.Type ||
+            !TypeRefInfo.IsInteger(left.Type))
         {
             throw RuntimeError(
-                "% 运算需要两个 int 操作数，实际为 " +
+                "% 运算需要两个相同类型的整数操作数，实际为 " +
                 TypeName(left.Type) + " 和 " +
                 TypeName(right.Type) + "。");
         }
 
-        BigInteger divisor = right.AsInt();
+        BigInteger divisor = right.AsInteger();
 
         if (divisor.IsZero)
         {
             throw RuntimeError("整数取模的除数为零。");
         }
 
-        Push(Value.FromInt(left.AsInt() % divisor));
+        Push(CreateIntegerValue(
+            left.Type,
+            left.AsInteger() % divisor));
     }
 
     private void ExecuteNegate(CallFrame frame)
     {
         Value value = Pop(frame);
 
-        switch (value.Type)
+        if (TypeRefInfo.IsSignedInteger(value.Type))
         {
-            case TypeRef.Int:
-                Push(Value.FromInt(-value.AsInt()));
-                return;
-
-            case TypeRef.Real:
-                Push(Value.FromReal(value.AsReal().Negate()));
-                return;
-
-            default:
-                throw RuntimeError(
-                    "一元负号需要 int 或 real 操作数，实际为 " +
-                    TypeName(value.Type) + "。");
+            Push(CreateIntegerValue(
+                value.Type,
+                -value.AsInteger()));
+            return;
         }
+
+        if (value.Type == TypeRef.Real)
+        {
+            Push(Value.FromReal(value.AsReal().Negate()));
+            return;
+        }
+
+        if (value.Type == TypeRef.F32)
+        {
+            Push(Value.FromF32(
+                -(float)value.AsFloating()));
+            return;
+        }
+
+        if (value.Type == TypeRef.F64)
+        {
+            Push(Value.FromF64(-value.AsFloating()));
+            return;
+        }
+
+        throw RuntimeError(
+            "一元负号需要带符号的数值操作数，实际为 " +
+            TypeName(value.Type) + "。");
     }
 
     private void ExecutePower(CallFrame frame)
@@ -532,45 +611,76 @@ public sealed class VirtualMachine
         (Value baseValue, Value exponentValue) =
             PopBinaryOperands(frame);
 
-        if (exponentValue.Type != TypeRef.Int)
+        if (!TypeRefInfo.IsInteger(exponentValue.Type))
         {
             throw RuntimeError(
-                "** 的指数必须是 int，实际为 " +
+                "** 的指数必须是整数类型，实际为 " +
                 TypeName(exponentValue.Type) + "。");
         }
 
-        BigInteger exponent = exponentValue.AsInt();
+        BigInteger exponent = exponentValue.AsInteger();
 
-        switch (baseValue.Type)
+        if (TypeRefInfo.IsInteger(baseValue.Type))
         {
-            case TypeRef.Int:
-                Push(Value.FromInt(IntegerPower(
-                    baseValue.AsInt(),
+            Push(CreateIntegerValue(
+                baseValue.Type,
+                IntegerPower(
+                    baseValue.AsInteger(),
                     exponent)));
-                return;
-
-            case TypeRef.Real:
-                try
-                {
-                    BigReal result = BigReal.Pow(
-                        baseValue.AsReal(),
-                        exponent,
-                        _context);
-
-                    Push(Value.FromReal(result));
-                }
-                catch (BigRealException exception)
-                {
-                    throw RuntimeError(exception.Message);
-                }
-
-                return;
-
-            default:
-                throw RuntimeError(
-                    "** 的底数必须是 int 或 real，实际为 " +
-                    TypeName(baseValue.Type) + "。");
+            return;
         }
+
+        if (baseValue.Type == TypeRef.Real)
+        {
+            try
+            {
+                BigReal result = BigReal.Pow(
+                    baseValue.AsReal(),
+                    exponent,
+                    _context);
+
+                Push(Value.FromReal(result));
+            }
+            catch (BigRealException exception)
+            {
+                throw RuntimeError(exception.Message);
+            }
+
+            return;
+        }
+
+        if (baseValue.Type == TypeRef.F32 ||
+            baseValue.Type == TypeRef.F64)
+        {
+            if (BigInteger.Abs(exponent) > MaxFloatPowerExponent)
+            {
+                throw RuntimeError(
+                    "浮点数幂的指数超出实现资源限制。");
+            }
+
+            double exponentDouble = (double)exponent;
+
+            if (baseValue.Type == TypeRef.F32)
+            {
+                Push(Value.FromF32(
+                    MathF.Pow(
+                        (float)baseValue.AsFloating(),
+                        (float)exponentDouble)));
+            }
+            else
+            {
+                Push(Value.FromF64(
+                    Math.Pow(
+                        baseValue.AsFloating(),
+                        exponentDouble)));
+            }
+
+            return;
+        }
+
+        throw RuntimeError(
+            "** 的底数必须是数值类型，实际为 " +
+            TypeName(baseValue.Type) + "。");
     }
 
     private BigInteger IntegerPower(
@@ -579,7 +689,7 @@ public sealed class VirtualMachine
     {
         if (exponent.Sign < 0)
         {
-            throw RuntimeError("int ** int 的指数不能为负。");
+            throw RuntimeError("整数幂的指数不能为负。");
         }
 
         if (exponent.IsZero)
@@ -627,19 +737,30 @@ public sealed class VirtualMachine
                 TypeName(right.Type) + "。");
         }
 
-        bool equal = left.Type switch
+        bool equal;
+
+        if (TypeRefInfo.IsInteger(left.Type))
         {
-            TypeRef.Int => left.AsInt() == right.AsInt(),
-            TypeRef.Real => BigReal.NumericEquals(
-                left.AsReal(), right.AsReal()),
-            TypeRef.Bool => left.AsBool() == right.AsBool(),
-            TypeRef.String => string.Equals(
-                left.AsString(),
-                right.AsString(),
-                StringComparison.Ordinal),
-            _ => throw RuntimeError(
-                "相等比较不支持类型 " + TypeName(left.Type) + "。")
-        };
+            equal = left.AsInteger() == right.AsInteger();
+        }
+        else
+        {
+            equal = left.Type switch
+            {
+                TypeRef.Real => BigReal.NumericEquals(
+                    left.AsReal(), right.AsReal()),
+                TypeRef.F32 or TypeRef.F64 =>
+                    left.AsFloating() == right.AsFloating(),
+                TypeRef.Char => left.AsChar() == right.AsChar(),
+                TypeRef.Bool => left.AsBool() == right.AsBool(),
+                TypeRef.String => string.Equals(
+                    left.AsString(),
+                    right.AsString(),
+                    StringComparison.Ordinal),
+                _ => throw RuntimeError(
+                    "相等比较不支持类型 " + TypeName(left.Type) + "。")
+            };
+        }
 
         Push(Value.FromBool(negate ? !equal : equal));
     }
@@ -650,25 +771,32 @@ public sealed class VirtualMachine
     {
         (Value left, Value right) = PopBinaryOperands(frame);
 
-        if (left.Type != right.Type || !IsNumeric(left.Type))
+        if (left.Type != right.Type ||
+            !(TypeRefInfo.IsNumeric(left.Type) ||
+              left.Type == TypeRef.Char))
         {
             throw RuntimeError(
-                "大小比较需要两个相同类型的 int 或 real 操作数，实际为 " +
+                "大小比较需要两个相同类型的数值或 char 操作数，实际为 " +
                 TypeName(left.Type) + " 和 " +
                 TypeName(right.Type) + "。");
         }
 
         bool result;
 
-        if (left.Type == TypeRef.Int)
+        if (TypeRefInfo.IsInteger(left.Type))
         {
             int comparison = BigInteger.Compare(
-                left.AsInt(),
-                right.AsInt());
+                left.AsInteger(),
+                right.AsInteger());
 
             result = FromComparison(comparison, code);
         }
-        else
+        else if (left.Type == TypeRef.Char)
+        {
+            int comparison = left.AsChar().CompareTo(right.AsChar());
+            result = FromComparison(comparison, code);
+        }
+        else if (left.Type == TypeRef.Real)
         {
             int? comparison = BigReal.CompareNumeric(
                 left.AsReal(),
@@ -677,8 +805,31 @@ public sealed class VirtualMachine
             result = comparison.HasValue &&
                 FromComparison(comparison.Value, code);
         }
+        else
+        {
+            result = CompareFloating(
+                left.AsFloating(),
+                right.AsFloating(),
+                code);
+        }
 
         Push(Value.FromBool(result));
+    }
+
+    private static bool CompareFloating(
+        double left,
+        double right,
+        OpCode code)
+    {
+        return code switch
+        {
+            OpCode.Lt => left < right,
+            OpCode.Le => left <= right,
+            OpCode.Gt => left > right,
+            OpCode.Ge => left >= right,
+            _ => throw new InvalidOperationException(
+                "非法的比较操作码。")
+        };
     }
 
     private static bool FromComparison(
@@ -726,6 +877,255 @@ public sealed class VirtualMachine
             Push(Value.FromReal(BigReal.FromInteger(
                 value.AsInt(),
                 _context)));
+        }
+        catch (BigRealException exception)
+        {
+            throw RuntimeError(exception.Message);
+        }
+    }
+
+    private void ExecuteConvert(
+        CallFrame frame,
+        int targetCode)
+    {
+        Value value = Pop(frame);
+        TypeRef source = value.Type;
+        TypeRef target = (TypeRef)targetCode;
+
+        if (!TypeRefInfo.IsCastTarget(target))
+        {
+            throw RuntimeError(
+                "无效的转换目标类型编码 " + targetCode + "。");
+        }
+
+        if (!TypeRefInfo.CanExplicitConvert(source, target))
+        {
+            throw RuntimeError(
+                "不能把 " + TypeName(source) + " 值转换为 " +
+                TypeName(target) + "。");
+        }
+
+        if (source == target)
+        {
+            Push(value);
+            return;
+        }
+
+        if (TypeRefInfo.IsInteger(target))
+        {
+            BigInteger integer = ToBigIntegerForCast(value);
+            Push(CreateIntegerValue(target, integer));
+            return;
+        }
+
+        if (target == TypeRef.Char)
+        {
+            BigInteger integer = ToBigIntegerForCast(value);
+
+            if (integer < 0 ||
+                integer > TypeRefInfo.MaxUnicodeCodePoint ||
+                !TypeRefInfo.IsValidUnicodeScalar((int)integer))
+            {
+                throw RuntimeError(
+                    "转换结果不是合法的 Unicode 标量值。");
+            }
+
+            Push(Value.FromChar((int)integer));
+            return;
+        }
+
+        switch (target)
+        {
+            case TypeRef.Real:
+                Push(Value.FromReal(ToBigRealForCast(value)));
+                return;
+
+            case TypeRef.F32:
+                Push(Value.FromF32(
+                    (float)ToDoubleForCast(value)));
+                return;
+
+            case TypeRef.F64:
+                Push(Value.FromF64(ToDoubleForCast(value)));
+                return;
+
+            default:
+                throw RuntimeError(
+                    "不支持的转换目标类型 " +
+                    TypeName(target) + "。");
+        }
+    }
+
+    private BigInteger ToBigIntegerForCast(Value value)
+    {
+        if (TypeRefInfo.IsInteger(value.Type))
+        {
+            return value.AsInteger();
+        }
+
+        if (value.Type == TypeRef.Char)
+        {
+            return new BigInteger(value.AsChar());
+        }
+
+        if (value.Type == TypeRef.Real)
+        {
+            BigReal real = value.AsReal();
+
+            if (!real.IsFinite)
+            {
+                throw RuntimeError(
+                    "不能把非有限实数转换为整数。");
+            }
+
+            try
+            {
+                return real.ToBigInteger();
+            }
+            catch (BigRealException exception)
+            {
+                throw RuntimeError(exception.Message);
+            }
+        }
+
+        if (value.Type == TypeRef.F32 ||
+            value.Type == TypeRef.F64)
+        {
+            double floating = value.AsFloating();
+
+            if (!double.IsFinite(floating))
+            {
+                throw RuntimeError(
+                    "不能把非有限浮点数转换为整数。");
+            }
+
+            return new BigInteger(Math.Truncate(floating));
+        }
+
+        throw new InvalidOperationException(
+            "不能从类型 " + TypeName(value.Type) + " 转换为整数。");
+    }
+
+    private BigReal ToBigRealForCast(Value value)
+    {
+        if (TypeRefInfo.IsInteger(value.Type))
+        {
+            try
+            {
+                return BigReal.FromInteger(
+                    value.AsInteger(),
+                    _context);
+            }
+            catch (BigRealException exception)
+            {
+                throw RuntimeError(exception.Message);
+            }
+        }
+
+        if (value.Type == TypeRef.F32 ||
+            value.Type == TypeRef.F64)
+        {
+            return DoubleToBigReal(value.AsFloating());
+        }
+
+        if (value.Type == TypeRef.Real)
+        {
+            return value.AsReal();
+        }
+
+        throw new InvalidOperationException(
+            "不能从类型 " + TypeName(value.Type) + " 转换为 real。");
+    }
+
+    private double ToDoubleForCast(Value value)
+    {
+        if (TypeRefInfo.IsInteger(value.Type))
+        {
+            BigInteger integer = value.AsInteger();
+
+            try
+            {
+                return (double)integer;
+            }
+            catch (OverflowException)
+            {
+                return integer.Sign < 0
+                    ? double.NegativeInfinity
+                    : double.PositiveInfinity;
+            }
+        }
+
+        if (value.Type == TypeRef.Real)
+        {
+            return BigRealToDouble(value.AsReal());
+        }
+
+        if (value.Type == TypeRef.F32 ||
+            value.Type == TypeRef.F64)
+        {
+            return value.AsFloating();
+        }
+
+        throw new InvalidOperationException(
+            "不能从类型 " + TypeName(value.Type) + " 转换为浮点数。");
+    }
+
+    private double BigRealToDouble(BigReal value)
+    {
+        if (value.IsNaN)
+        {
+            return double.NaN;
+        }
+
+        if (value.Kind == BigRealKind.PositiveInfinity)
+        {
+            return double.PositiveInfinity;
+        }
+
+        if (value.Kind == BigRealKind.NegativeInfinity)
+        {
+            return double.NegativeInfinity;
+        }
+
+        if (double.TryParse(
+                value.ToString(),
+                NumberStyles.Float,
+                CultureInfo.InvariantCulture,
+                out double result))
+        {
+            return result;
+        }
+
+        throw RuntimeError("实数无法转换为浮点数。");
+    }
+
+    private BigReal DoubleToBigReal(double value)
+    {
+        if (double.IsNaN(value))
+        {
+            return BigReal.NaN;
+        }
+
+        if (double.IsPositiveInfinity(value))
+        {
+            return BigReal.PositiveInfinity;
+        }
+
+        if (double.IsNegativeInfinity(value))
+        {
+            return BigReal.NegativeInfinity;
+        }
+
+        try
+        {
+            return BigReal.Parse(
+                value.ToString("R", CultureInfo.InvariantCulture),
+                _context);
+        }
+        catch (FormatException exception)
+        {
+            throw RuntimeError(
+                "浮点数转换为 real 失败：" + exception.Message);
         }
         catch (BigRealException exception)
         {
@@ -861,17 +1261,21 @@ public sealed class VirtualMachine
 
         Value argument = arguments[0];
 
+        if (builtin.SourceName == "print")
+        {
+            _output.WriteLine(FormatValue(argument));
+            return null;
+        }
+
+        if (builtin.SourceName == "toString")
+        {
+            return Value.FromString(FormatValue(argument));
+        }
+
         try
         {
             switch (builtin.Id)
             {
-                case BuiltinId.PrintInt:
-                case BuiltinId.PrintReal:
-                case BuiltinId.PrintBool:
-                case BuiltinId.PrintString:
-                    _output.WriteLine(FormatValue(argument));
-                    return null;
-
                 case BuiltinId.AbsInt:
                     return Value.FromInt(
                         BigInteger.Abs(argument.AsInt()));
@@ -898,11 +1302,6 @@ public sealed class VirtualMachine
                     return Value.FromReal(BigReal.FromInteger(
                         argument.AsInt(),
                         _context));
-
-                case BuiltinId.ToStringInt:
-                case BuiltinId.ToStringReal:
-                case BuiltinId.ToStringBool:
-                    return Value.FromString(FormatValue(argument));
 
                 default:
                     throw new InvalidOperationException(
@@ -984,6 +1383,33 @@ public sealed class VirtualMachine
         }
 
         _stack.Add(value);
+    }
+
+    private Value CreateIntegerValue(
+        TypeRef type,
+        BigInteger value)
+    {
+        if (type == TypeRef.Int)
+        {
+            return Value.FromInt(value);
+        }
+
+        if (!TypeRefInfo.TryGetFixedIntegerRange(
+                type,
+                out BigInteger min,
+                out BigInteger max))
+        {
+            throw new InvalidOperationException(
+                "类型不是整数类型：" + TypeName(type) + "。");
+        }
+
+        if (value < min || value > max)
+        {
+            throw RuntimeError(
+                "结果超出 " + TypeName(type) + " 的范围。");
+        }
+
+        return Value.FromFixedInteger(type, value);
     }
 
     private Value Pop(CallFrame frame)
@@ -1178,16 +1604,7 @@ public sealed class VirtualMachine
 
     private static string FormatValue(Value value)
     {
-        return value.Type switch
-        {
-            TypeRef.Int => value.AsInt().ToString(
-                CultureInfo.InvariantCulture),
-            TypeRef.Real => value.AsReal().ToString(),
-            TypeRef.Bool => value.AsBool() ? "true" : "false",
-            TypeRef.String => value.AsString(),
-            _ => throw new InvalidOperationException(
-                "未知的值类型。")
-        };
+        return value.ToString();
     }
 
     private static string FormatTraceValue(Value value)
@@ -1196,12 +1613,10 @@ public sealed class VirtualMachine
 
         string content = value.Type switch
         {
-            TypeRef.Int => value.AsInt().ToString(
-                CultureInfo.InvariantCulture),
-            TypeRef.Real => value.AsReal().ToString(),
             TypeRef.Bool => value.AsBool() ? "true" : "false",
             TypeRef.String => QuoteForTrace(value.AsString()),
-            _ => "?"
+            TypeRef.Char => QuoteForTrace(value.ToString()),
+            _ => value.ToString()
         };
 
         return typeName + ":" + content;
@@ -1255,11 +1670,6 @@ public sealed class VirtualMachine
 
         builder.Append('"');
         return builder.ToString();
-    }
-
-    private static bool IsNumeric(TypeRef type)
-    {
-        return type == TypeRef.Int || type == TypeRef.Real;
     }
 
     private static bool IsEven(BigInteger value)

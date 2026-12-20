@@ -8,6 +8,7 @@ internal enum TokenKind
     IntegerLiteral,
     RealLiteral,
     StringLiteral,
+    CharLiteral,
 
     // 关键字
     Var,
@@ -21,11 +22,7 @@ internal enum TokenKind
     Continue,
     True,
     False,
-    Int,
-    Real,
-    Bool,
-    String,
-    Void,
+    TypeKeyword,
 
     // 运算符与标点
     Plus,

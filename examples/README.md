@@ -14,6 +14,7 @@ dotnet run --project src/MiniLang.Cli -- run examples/hello.ml
 dotnet run --project src/MiniLang.Cli -- run examples/fib.ml
 dotnet run --project src/MiniLang.Cli -- run examples/numbers.ml
 dotnet run --project src/MiniLang.Cli -- run examples/control.ml
+dotnet run --project src/MiniLang.Cli -- run examples/fixed_types.ml
 ```
 
 `hello.ml` 输出：
@@ -49,6 +50,19 @@ true
 3
 2
 1
+```
+
+`fixed_types.ml` 输出：
+
+```text
+120
+127
+250
+1.5
+0.3333333333333333
+A
+A
+127.0
 ```
 
 汇编示例：

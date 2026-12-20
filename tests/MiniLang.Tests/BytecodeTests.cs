@@ -301,6 +301,107 @@ public sealed class BytecodeTests
             () => BytecodeSerializer.Deserialize(invalidEntryId));
     }
 
+    [Fact]
+    public void BytecodeSerializer_RoundTripsFixedWidthTypes()
+    {
+        var constants = new List<Value>
+        {
+            Value.FromFixedInteger(TypeRef.I8, -128),
+            Value.FromFixedInteger(TypeRef.I16, -32768),
+            Value.FromFixedInteger(TypeRef.I32, int.MinValue),
+            Value.FromFixedInteger(TypeRef.I64, long.MaxValue),
+            Value.FromFixedInteger(
+                TypeRef.I128,
+                (BigInteger.One << 127) - BigInteger.One),
+            Value.FromFixedInteger(TypeRef.U8, 255),
+            Value.FromFixedInteger(TypeRef.U16, ushort.MaxValue),
+            Value.FromFixedInteger(TypeRef.U32, uint.MaxValue),
+            Value.FromFixedInteger(
+                TypeRef.U64,
+                (BigInteger.One << 64) - BigInteger.One),
+            Value.FromFixedInteger(
+                TypeRef.U128,
+                (BigInteger.One << 128) - BigInteger.One),
+            Value.FromF32(0.1f),
+            Value.FromF32(float.NaN),
+            Value.FromF64(-0.0),
+            Value.FromF64(1.0 / 3.0),
+            Value.FromChar(65),
+            Value.FromChar(0x1F600)
+        };
+
+        var globals = new[]
+        {
+            new GlobalInfo("small", TypeRef.I8),
+            new GlobalInfo("large", TypeRef.U128),
+            new GlobalInfo("single", TypeRef.F32),
+            new GlobalInfo("symbol", TypeRef.Char)
+        };
+
+        var entry = new FunctionInfo(
+            "$script",
+            TypeRef.Void,
+            Array.Empty<TypeRef>(),
+            Array.Empty<string>(),
+            Array.Empty<TypeRef>(),
+            Array.Empty<string>(),
+            new[] { new Instruction(OpCode.ReturnVoid) });
+
+        var convert = new FunctionInfo(
+            "convert",
+            TypeRef.F64,
+            new[] { TypeRef.I32, TypeRef.Char },
+            new[] { "value", "symbol" },
+            new[] { TypeRef.F32 },
+            new[] { "scratch" },
+            new[]
+            {
+                new Instruction(OpCode.LoadLocal, 0),
+                new Instruction(OpCode.Convert, (int)TypeRef.F64),
+                new Instruction(OpCode.Return)
+            });
+
+        var module = new BytecodeModule(
+            50,
+            0,
+            constants,
+            globals,
+            new[] { entry, convert });
+        byte[] bytes = BytecodeSerializer.Serialize(module);
+        BytecodeModule loaded = BytecodeSerializer.Deserialize(bytes);
+
+        AssertModulesEqual(module, loaded);
+        Assert.Equal(bytes, BytecodeSerializer.Serialize(loaded));
+        Assert.Equal(
+            new BigInteger(-128),
+            loaded.Constants[0].AsInteger());
+        Assert.True(float.IsNaN(
+            (float)loaded.Constants[11].AsFloating()));
+        Assert.Equal("NaN", loaded.Constants[11].ToString());
+        Assert.Equal("-0.0", loaded.Constants[12].ToString());
+        Assert.Equal(0x1F600, loaded.Constants[15].AsChar());
+        Assert.Equal(OpCode.Convert, loaded.Functions[1].Instructions[1].Code);
+    }
+
+    [Fact]
+    public void ModuleValidator_RejectsInvalidConvertTarget()
+    {
+        var module = new BytecodeModule(
+            50,
+            0,
+            Array.Empty<Value>(),
+            Array.Empty<GlobalInfo>(),
+            new[]
+            {
+                Entry(
+                    new Instruction(OpCode.Convert, (int)TypeRef.Bool),
+                    new Instruction(OpCode.ReturnVoid))
+            });
+
+        Assert.Throws<BytecodeValidationException>(
+            () => ModuleValidator.Validate(module));
+    }
+
     private static FunctionInfo Entry(params Instruction[] instructions)
     {
         return new FunctionInfo(
