@@ -26,10 +26,10 @@ dotnet run --project src/MiniLang.Cli -- help
 ## 2. 命令
 
 ```text
-minilang run <script.ml> [--trace] [--precision N] [--max-steps N]
+minilang run <script.ml> [--trace] [--precision N] [--max-steps N] [--max-depth N] [--max-stack N]
 minilang check <script.ml> [--precision N]
 minilang compile <script.ml> -o <out.mlbc> [--precision N]
-minilang exec <out.mlbc> [--trace] [--max-steps N]
+minilang exec <out.mlbc> [--trace] [--max-steps N] [--max-depth N] [--max-stack N]
 minilang asm <file.mlasm> -o <out.mlbc>
 minilang disasm <file.mlbc> [-o <out.mlasm>]
 minilang help
@@ -37,7 +37,12 @@ minilang help
 
 选项可以放在位置参数之前或之后。需要值的选项使用下一个参数作为值，
 例如 `--precision 10`；不支持 `--precision=10`。命令和选项区分大小写。
-`--precision` 和 `--max-steps` 的 N 必须是正整数。
+`--precision`、`--max-steps`、`--max-depth` 和 `--max-stack` 的 N 必须是
+正整数。
+
+`run` 和 `exec` 的默认运行限额是：最多 10000000 条指令、最多 4096 个
+调用帧（含入口函数）、最多 100000 个操作数栈值。限额通过 VM 的
+`VmOptions` 生效，超过时报告运行时错误。
 
 ### 2.1 `run`
 
@@ -46,13 +51,16 @@ minilang help
 - 默认精度 50；`--precision N` 使用 N 位有效十进制数字；
 - 编译时保留调试信息，使运行时错误可以报告源位置；
 - `--trace` 把逐指令跟踪写入标准错误；
-- `--max-steps N` 在执行第 N+1 条指令前停止，N 必须为正整数；
+- `--max-steps N` 最多执行 N 条指令（默认 10000000），在执行第 N+1 条指令前停止；
+- `--max-depth N` 设置最大调用帧数（默认 4096，包含入口函数）；
+- `--max-stack N` 设置最大操作数栈元素数（默认 100000）；
 - 程序 `print` 的输出写入标准输出。
 
 ```powershell
 minilang run examples/hello.ml
 minilang run examples/fib.ml --precision 20
 minilang run examples/control.ml --trace --max-steps 1000
+minilang run examples/fib.ml --max-depth 512 --max-stack 4096
 ```
 
 ### 2.2 `check`
@@ -79,12 +87,14 @@ minilang compile examples/numbers.ml --precision 30 -o numbers.mlbc
 ### 2.4 `exec`
 
 读取并执行 `.mlbc`。模块精度、函数和调试信息全部来自文件本身；
-`exec` 不接受 `--precision`。
+`exec` 不接受 `--precision`。`--trace`、`--max-steps`、`--max-depth` 和
+`--max-stack` 与 `run` 的含义相同，默认值也相同。
 
 ```powershell
 minilang exec fib.mlbc
 minilang exec fib.mlbc --trace
 minilang exec while_true.mlbc --max-steps 10000
+minilang exec fib.mlbc --max-depth 512 --max-stack 4096
 ```
 
 ### 2.5 `asm`

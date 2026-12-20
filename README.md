@@ -29,7 +29,8 @@ minilang 命令行工具。
 - **MiniLang.Compiler**：将 `.ml` 源语言编译为字节码，支持函数、递归、
   类型推导、全局/局部作用域、控制流、短路逻辑、内置函数和调试信息。
 - **MiniLang.Vm**：执行字节码，支持显式调用帧、运行时类型/栈检查、
-  全局/局部初始化检查、逐指令跟踪和最大执行步数。
+  全局/局部初始化检查、逐指令跟踪，以及最大执行步数、调用帧数和
+  操作数栈大小限制。
 - **MiniLang.Core**：共享类型、值、字节码模块、常量池、模块校验、
   `.mlbc` 序列化和内置函数目录。
 - **MiniLang.Assembler / Disassembler**：`.mlasm` 两遍汇编和规范文本
@@ -85,6 +86,8 @@ docs/
   规范文档
 examples/
   可执行示例
+.workflow/
+  ci.yml                   Gitee Go CI 流水线
 ```
 
 依赖方向：
@@ -105,10 +108,10 @@ Cli ─► Compiler + Vm + Assembler + Disassembler + Core + Numerics
 ## 命令行
 
 ```text
-minilang run <script.ml> [--trace] [--precision N] [--max-steps N]
+minilang run <script.ml> [--trace] [--precision N] [--max-steps N] [--max-depth N] [--max-stack N]
 minilang check <script.ml> [--precision N]
 minilang compile <script.ml> -o <out.mlbc> [--precision N]
-minilang exec <out.mlbc> [--trace] [--max-steps N]
+minilang exec <out.mlbc> [--trace] [--max-steps N] [--max-depth N] [--max-stack N]
 minilang asm <file.mlasm> -o <out.mlbc>
 minilang disasm <file.mlbc> [-o <out.mlasm>]
 minilang help
@@ -117,6 +120,14 @@ minilang help
 程序输出写入标准输出，跟踪和诊断写入标准错误。`disasm` 未指定 `-o` 时
 写到标准输出。退出码：`0` 成功，`1` 语言/汇编/字节码/运行时错误，`2`
 用法或文件 I/O 错误。详细说明见 [docs/cli.md](docs/cli.md)。
+
+## 持续集成
+
+仓库包含 Gitee Go 流水线配置 [.workflow/ci.yml](.workflow/ci.yml)。
+推送到 `master` 时，流水线会在 Linux 云端环境安装或使用 .NET 10 SDK，
+执行 Release 构建和完整测试。
+
+首次使用需要在 Gitee 仓库的“服务 → Gitee Go”中启用或确认该流水线。
 
 ## 文档
 

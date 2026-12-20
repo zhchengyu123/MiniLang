@@ -378,6 +378,108 @@ public sealed class VmTests
     }
 
     [Fact]
+    public void Vm_DefaultStepLimitStopsInfiniteLoop()
+    {
+        BytecodeModule module = Compile("while (true) { }");
+        var vm = new VirtualMachine(
+            module,
+            new VmOptions { Output = TextWriter.Null });
+
+        VmRuntimeException error = Assert.Throws<VmRuntimeException>(
+            () => vm.Execute());
+
+        Assert.Contains(
+            "最大执行步数 " + VmOptions.DefaultMaxSteps,
+            error.ErrorMessage);
+    }
+
+    [Fact]
+    public void VmOptions_ProvideDefaultResourceLimits()
+    {
+        var options = new VmOptions();
+
+        Assert.Equal(
+            VmOptions.DefaultMaxCallDepth,
+            options.MaxCallDepth);
+        Assert.Equal(
+            VmOptions.DefaultMaxOperandStack,
+            options.MaxOperandStack);
+        Assert.Equal(
+            VmOptions.DefaultMaxSteps,
+            options.MaxSteps);
+    }
+
+    [Fact]
+    public void Vm_RejectsInvalidResourceLimits()
+    {
+        BytecodeModule module = Compile("var x = 1;");
+
+        Assert.Throws<ArgumentOutOfRangeException>(
+            () => new VirtualMachine(
+                module,
+                new VmOptions { MaxCallDepth = 0 }));
+        Assert.Throws<ArgumentOutOfRangeException>(
+            () => new VirtualMachine(
+                module,
+                new VmOptions { MaxCallDepth = -1 }));
+        Assert.Throws<ArgumentOutOfRangeException>(
+            () => new VirtualMachine(
+                module,
+                new VmOptions { MaxOperandStack = 0 }));
+        Assert.Throws<ArgumentOutOfRangeException>(
+            () => new VirtualMachine(
+                module,
+                new VmOptions { MaxOperandStack = -1 }));
+        Assert.Throws<ArgumentOutOfRangeException>(
+            () => new VirtualMachine(
+                module,
+                new VmOptions { MaxSteps = -1 }));
+    }
+
+    [Fact]
+    public void Vm_MaxCallDepthStopsRunawayRecursion()
+    {
+        const string source = """
+            fn recurse(n: int) -> int {
+                return recurse(n + 1);
+            }
+            print(recurse(0));
+            """;
+        BytecodeModule module = Compile(source);
+        var vm = new VirtualMachine(
+            module,
+            new VmOptions
+            {
+                Output = TextWriter.Null,
+                MaxCallDepth = 8
+            });
+
+        VmRuntimeException error = Assert.Throws<VmRuntimeException>(
+            () => vm.Execute());
+
+        Assert.Contains("最大调用深度", error.ErrorMessage);
+        Assert.Equal("recurse", error.FunctionName);
+    }
+
+    [Fact]
+    public void Vm_MaxOperandStackStopsRunawayStackUse()
+    {
+        BytecodeModule module = Compile("print(1 + 2);");
+        var vm = new VirtualMachine(
+            module,
+            new VmOptions
+            {
+                Output = TextWriter.Null,
+                MaxOperandStack = 1
+            });
+
+        VmRuntimeException error = Assert.Throws<VmRuntimeException>(
+            () => vm.Execute());
+
+        Assert.Contains("最大操作数栈", error.ErrorMessage);
+    }
+
+    [Fact]
     public void Vm_TraceIsSeparateAndCountsExecutedInstructions()
     {
         BytecodeModule module = Compile("print(1 + 2);");

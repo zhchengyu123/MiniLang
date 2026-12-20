@@ -88,6 +88,49 @@ public sealed class CliTests
     }
 
     [Fact]
+    public void Cli_Run_MaxDepthReturnsRuntimeErrorCode()
+    {
+        using var temp = new TempDirectory();
+        string sourcePath = CreateSource(
+            temp,
+            """
+            fn recurse(n: int) -> int {
+                return recurse(n + 1);
+            }
+            print(recurse(0));
+            """);
+
+        CliResult result = Invoke(
+            "run",
+            sourcePath,
+            "--max-depth",
+            "8");
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Equal(string.Empty, result.Output);
+        Assert.Contains("最大调用深度", result.Error);
+    }
+
+    [Fact]
+    public void Cli_Run_MaxStackReturnsRuntimeErrorCode()
+    {
+        using var temp = new TempDirectory();
+        string sourcePath = CreateSource(
+            temp,
+            "print(1 + 2);");
+
+        CliResult result = Invoke(
+            "run",
+            sourcePath,
+            "--max-stack",
+            "1");
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Equal(string.Empty, result.Output);
+        Assert.Contains("最大操作数栈", result.Error);
+    }
+
+    [Fact]
     public void Cli_Check_ValidAndInvalidScripts()
     {
         using var temp = new TempDirectory();
@@ -187,6 +230,60 @@ public sealed class CliTests
         Assert.Equal(string.Empty, execute.Output);
         Assert.Contains(sourcePath, execute.Error);
         Assert.Contains("runtime error", execute.Error);
+    }
+
+    [Fact]
+    public void Cli_Exec_ResourceLimitsAreForwarded()
+    {
+        using var temp = new TempDirectory();
+        string depthSource = CreateSource(
+            temp,
+            """
+            fn recurse(n: int) -> int {
+                return recurse(n + 1);
+            }
+            print(recurse(0));
+            """,
+            fileName: "depth.ml");
+        string depthModule = temp.GetPath("depth.mlbc");
+        Assert.Equal(
+            0,
+            Invoke(
+                "compile",
+                depthSource,
+                "-o",
+                depthModule).ExitCode);
+
+        CliResult depth = Invoke(
+            "exec",
+            depthModule,
+            "--max-depth",
+            "8");
+        Assert.Equal(1, depth.ExitCode);
+        Assert.Equal(string.Empty, depth.Output);
+        Assert.Contains("最大调用深度", depth.Error);
+
+        string stackSource = CreateSource(
+            temp,
+            "print(1 + 2);",
+            fileName: "stack.ml");
+        string stackModule = temp.GetPath("stack.mlbc");
+        Assert.Equal(
+            0,
+            Invoke(
+                "compile",
+                stackSource,
+                "-o",
+                stackModule).ExitCode);
+
+        CliResult stack = Invoke(
+            "exec",
+            stackModule,
+            "--max-stack",
+            "1");
+        Assert.Equal(1, stack.ExitCode);
+        Assert.Equal(string.Empty, stack.Output);
+        Assert.Contains("最大操作数栈", stack.Error);
     }
 
     [Fact]
@@ -342,6 +439,8 @@ public sealed class CliTests
             new[] { "run", sourcePath, "--precision", "0" },
             new[] { "run", sourcePath, "--max-steps", "0" },
             new[] { "run", sourcePath, "--precision" },
+            new[] { "run", sourcePath, "--max-depth", "0" },
+            new[] { "run", sourcePath, "--max-stack", "0" },
             new[] { "compile", sourcePath },
             new[] { "check", sourcePath, "--trace" },
             new[] { "exec", "dummy.mlbc", "--precision", "10" },
@@ -430,6 +529,8 @@ public sealed class CliTests
         Assert.Contains("minilang exec", result.Output);
         Assert.Contains("minilang asm", result.Output);
         Assert.Contains("minilang disasm", result.Output);
+        Assert.Contains("--max-depth", result.Output);
+        Assert.Contains("--max-stack", result.Output);
         Assert.Equal(string.Empty, result.Error);
     }
 

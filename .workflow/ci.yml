@@ -1,0 +1,32 @@
+# Gitee Go 流水线：在 Linux 云端环境构建并测试 MiniLang。
+#
+# 使用 build@nodejs 作为通用 Linux shell 执行环境，并显式安装 .NET 10 SDK，
+# 避免依赖 Gitee Go 当前套餐是否提供 .NET 构建插件。
+version: '1.0'
+name: minilang-ci
+displayName: MiniLang CI
+
+triggers:
+  trigger: auto
+  push:
+    branches:
+      precise:
+        - master
+
+stages:
+  - stage:
+    name: build
+    displayName: 构建与测试
+    strategy: naturally
+    trigger: auto
+    steps:
+      - step: build@nodejs
+        name: build_and_test
+        displayName: .NET 构建与测试
+        commands:
+          - set -e
+          - if [ ! -x /usr/share/dotnet/dotnet ] || ! /usr/share/dotnet/dotnet --list-sdks 2>/dev/null | grep -q '^10\.'; then curl -fsSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh && bash /tmp/dotnet-install.sh --channel 10.0 --install-dir /usr/share/dotnet --no-path; fi
+          - DOTNET_ROOT=/usr/share/dotnet /usr/share/dotnet/dotnet --info
+          - DOTNET_ROOT=/usr/share/dotnet /usr/share/dotnet/dotnet restore MiniLang.slnx
+          - DOTNET_ROOT=/usr/share/dotnet /usr/share/dotnet/dotnet build MiniLang.slnx -c Release --no-restore
+          - DOTNET_ROOT=/usr/share/dotnet /usr/share/dotnet/dotnet test MiniLang.slnx -c Release --no-build

@@ -60,6 +60,20 @@ public sealed class VirtualMachine
                 "MaxSteps 不能为负数。");
         }
 
+        if (options.MaxCallDepth is <= 0)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(options),
+                "MaxCallDepth 必须是正整数或 null。");
+        }
+
+        if (options.MaxOperandStack is <= 0)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(options),
+                "MaxOperandStack 必须是正整数或 null。");
+        }
+
         ModuleValidator.Validate(module);
 
         _module = module;
@@ -759,6 +773,14 @@ public sealed class VirtualMachine
                 "' 的实参数量不匹配。");
         }
 
+        if (_options.MaxCallDepth is int maxCallDepth &&
+            _frames.Count >= maxCallDepth)
+        {
+            throw RuntimeError(
+                "调用函数 '" + callee.Name +
+                "' 时超过最大调用深度 " + maxCallDepth + "。");
+        }
+
         Value[] arguments = PopArguments(frame, argumentCount);
         int stackBase = _stack.Count;
         CallFrame calleeFrame = CreateFrame(
@@ -954,6 +976,13 @@ public sealed class VirtualMachine
 
     private void Push(Value value)
     {
+        if (_options.MaxOperandStack is int maxOperandStack &&
+            _stack.Count >= maxOperandStack)
+        {
+            throw RuntimeError(
+                "超过最大操作数栈大小 " + maxOperandStack + "。");
+        }
+
         _stack.Add(value);
     }
 

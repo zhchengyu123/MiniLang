@@ -119,7 +119,9 @@ internal static class CliApplication
         string? scriptPath = null;
         bool trace = false;
         int precision = DefaultPrecision;
-        long? maxSteps = null;
+        long maxSteps = VmOptions.DefaultMaxSteps;
+        int maxCallDepth = VmOptions.DefaultMaxCallDepth;
+        int maxOperandStack = VmOptions.DefaultMaxOperandStack;
 
         for (int index = 1; index < args.Length; index++)
         {
@@ -139,6 +141,18 @@ internal static class CliApplication
 
                 case "--max-steps":
                     maxSteps = ParsePositiveLong(
+                        NextValue(args, ref index, argument),
+                        argument);
+                    break;
+
+                case "--max-depth":
+                    maxCallDepth = ParsePositiveInt(
+                        NextValue(args, ref index, argument),
+                        argument);
+                    break;
+
+                case "--max-stack":
+                    maxOperandStack = ParsePositiveInt(
                         NextValue(args, ref index, argument),
                         argument);
                     break;
@@ -180,7 +194,9 @@ internal static class CliApplication
                 Output = output,
                 Trace = trace,
                 TraceWriter = error,
-                MaxSteps = maxSteps
+                MaxSteps = maxSteps,
+                MaxCallDepth = maxCallDepth,
+                MaxOperandStack = maxOperandStack
             });
 
         vm.Execute();
@@ -306,7 +322,9 @@ internal static class CliApplication
     {
         string? modulePath = null;
         bool trace = false;
-        long? maxSteps = null;
+        long maxSteps = VmOptions.DefaultMaxSteps;
+        int maxCallDepth = VmOptions.DefaultMaxCallDepth;
+        int maxOperandStack = VmOptions.DefaultMaxOperandStack;
 
         for (int index = 1; index < args.Length; index++)
         {
@@ -320,6 +338,18 @@ internal static class CliApplication
 
                 case "--max-steps":
                     maxSteps = ParsePositiveLong(
+                        NextValue(args, ref index, argument),
+                        argument);
+                    break;
+
+                case "--max-depth":
+                    maxCallDepth = ParsePositiveInt(
+                        NextValue(args, ref index, argument),
+                        argument);
+                    break;
+
+                case "--max-stack":
+                    maxOperandStack = ParsePositiveInt(
                         NextValue(args, ref index, argument),
                         argument);
                     break;
@@ -363,7 +393,9 @@ internal static class CliApplication
                 Output = output,
                 Trace = trace,
                 TraceWriter = error,
-                MaxSteps = maxSteps
+                MaxSteps = maxSteps,
+                MaxCallDepth = maxCallDepth,
+                MaxOperandStack = maxOperandStack
             });
 
         vm.Execute();
@@ -691,13 +723,13 @@ internal static class CliApplication
         writer.WriteLine();
         writer.WriteLine("用法:");
         writer.WriteLine(
-            "  minilang run <script.ml> [--trace] [--precision N] [--max-steps N]");
+            "  minilang run <script.ml> [--trace] [--precision N] [--max-steps N] [--max-depth N] [--max-stack N]");
         writer.WriteLine(
             "  minilang check <script.ml> [--precision N]");
         writer.WriteLine(
             "  minilang compile <script.ml> -o <out.mlbc> [--precision N]");
         writer.WriteLine(
-            "  minilang exec <out.mlbc> [--trace] [--max-steps N]");
+            "  minilang exec <out.mlbc> [--trace] [--max-steps N] [--max-depth N] [--max-stack N]");
         writer.WriteLine(
             "  minilang asm <file.mlasm> -o <out.mlbc>");
         writer.WriteLine(
@@ -710,7 +742,11 @@ internal static class CliApplication
         writer.WriteLine(
             "  --trace         将逐指令执行跟踪写入标准错误");
         writer.WriteLine(
-            "  --max-steps N   最多执行 N 条字节码指令");
+            "  --max-steps N   最多执行 N 条字节码指令（默认 10000000）");
+        writer.WriteLine(
+            "  --max-depth N   最大调用帧数，包含入口函数（默认 4096）");
+        writer.WriteLine(
+            "  --max-stack N   最大操作数栈元素数（默认 100000）");
         writer.WriteLine(
             "  -o <path>       compile/asm 的输出 .mlbc 文件，或 disasm 的输出 .mlasm 文件");
         writer.WriteLine();

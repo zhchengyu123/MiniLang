@@ -7,6 +7,15 @@ namespace MiniLang.Vm;
 /// </summary>
 public sealed class VmOptions
 {
+    /// <summary>默认最大调用帧数（包含入口函数）。</summary>
+    public const int DefaultMaxCallDepth = 4096;
+
+    /// <summary>默认操作数栈最大元素数。</summary>
+    public const int DefaultMaxOperandStack = 100_000;
+
+    /// <summary>默认最大执行指令数。</summary>
+    public const long DefaultMaxSteps = 10_000_000;
+
     /// <summary>程序 print 输出写入的文本写入器。</summary>
     public TextWriter Output { get; init; } = Console.Out;
 
@@ -19,7 +28,20 @@ public sealed class VmOptions
     public TextWriter? TraceWriter { get; init; }
 
     /// <summary>
-    /// 允许执行的最大指令数；null 表示不限制。
+    /// 最大同时活动的函数调用帧数（包含入口函数）。
+    /// null 表示不限制；默认 4096。
     /// </summary>
-    public long? MaxSteps { get; init; }
+    public int? MaxCallDepth { get; init; } = DefaultMaxCallDepth;
+
+    /// <summary>
+    /// 共享操作数栈最多容纳的值数量。
+    /// null 表示不限制；默认 100000。
+    /// </summary>
+    public int? MaxOperandStack { get; init; } = DefaultMaxOperandStack;
+
+    /// <summary>
+    /// 允许执行的最大指令数；null 表示不限制。
+    /// 默认 10000000。
+    /// </summary>
+    public long? MaxSteps { get; init; } = DefaultMaxSteps;
 }
