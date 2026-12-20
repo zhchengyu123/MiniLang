@@ -1,0 +1,5 @@
+# Store text files with LF so canonical .mlasm and docs stay consistent.
+* text=auto eol=lf
+
+# The project's compiled bytecode format is binary.
+*.mlbc binary

@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <OutputType>Exe</OutputType>
+        <AssemblyName>minilang</AssemblyName>
+    </PropertyGroup>
+    <ItemGroup>
+        <ProjectReference Include="..\MiniLang.Core\MiniLang.Core.csproj" />
+        <ProjectReference Include="..\MiniLang.Numerics\MiniLang.Numerics.csproj" />
+        <ProjectReference Include="..\MiniLang.Compiler\MiniLang.Compiler.csproj" />
+        <ProjectReference Include="..\MiniLang.Vm\MiniLang.Vm.csproj" />
+        <ProjectReference Include="..\MiniLang.Assembler\MiniLang.Assembler.csproj" />
+        <ProjectReference Include="..\MiniLang.Disassembler\MiniLang.Disassembler.csproj" />
+    </ItemGroup>
+</Project>

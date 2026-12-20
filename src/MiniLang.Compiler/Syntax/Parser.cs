@@ -1,0 +1,771 @@
+using MiniLang.Core;
+using MiniLang.Compiler.Lexing;
+
+namespace MiniLang.Compiler.Syntax;
+
+/// <summary>
+/// 递归下降语法分析器。
+///
+/// 顶层允许函数声明、全局 var 声明和语句；
+/// 函数体内的语句只允许普通语句，函数声明只能出现在顶层。
+/// </summary>
+internal sealed class Parser
+{
+    private readonly IReadOnlyList<Token> _tokens;
+    private int _position;
+
+    public Parser(IReadOnlyList<Token> tokens)
+    {
+        ArgumentNullException.ThrowIfNull(tokens);
+
+        if (tokens.Count == 0)
+        {
+            throw new ArgumentException(
+                "词法单元列表不能为空。",
+                nameof(tokens));
+        }
+
+        _tokens = tokens;
+    }
+
+    public CompilationUnit ParseCompilationUnit()
+    {
+        var items = new List<TopLevelItem>();
+
+        while (!Check(TokenKind.EndOfFile))
+        {
+            if (Check(TokenKind.Fn))
+            {
+                items.Add(ParseFunctionDeclaration());
+                continue;
+            }
+
+            if (Check(TokenKind.Var))
+            {
+                items.Add(ParseGlobalVariableDeclaration());
+                continue;
+            }
+
+            items.Add(new TopLevelStatementItem(ParseStatement()));
+        }
+
+        return new CompilationUnit(items, Current.Location);
+    }
+
+    private FunctionDeclaration ParseFunctionDeclaration()
+    {
+        Token fnToken = Advance();
+        Token name = Expect(
+            TokenKind.Identifier,
+            "函数名必须是标识符。");
+
+        Expect(
+            TokenKind.LeftParen,
+            "函数名后需要 '('。");
+
+        var parameters = new List<ParameterSyntax>();
+
+        if (!Check(TokenKind.RightParen))
+        {
+            do
+            {
+                Token parameterName = Expect(
+                    TokenKind.Identifier,
+                    "参数名必须是标识符。");
+
+                Expect(
+                    TokenKind.Colon,
+                    "参数名后需要 ':' 和类型。");
+
+                TypeSyntax parameterType = ParseType();
+
+                parameters.Add(new ParameterSyntax(
+                    parameterName.Location,
+                    parameterName.Text,
+                    parameterType));
+            }
+            while (Match(TokenKind.Comma));
+        }
+
+        Expect(
+            TokenKind.RightParen,
+            "参数列表后需要 ')'。");
+
+        TypeSyntax? returnType = null;
+        if (Match(TokenKind.Arrow))
+        {
+            returnType = ParseType();
+        }
+
+        BlockStatement body = ParseBlockStatement();
+
+        return new FunctionDeclaration(
+            fnToken.Location,
+            name.Text,
+            name.Location,
+            parameters,
+            returnType,
+            body);
+    }
+
+    private GlobalVariableDeclaration ParseGlobalVariableDeclaration()
+    {
+        VariableDeclarationSyntax declaration =
+            ParseVariableDeclarationSyntax(consumeSemicolon: true);
+
+        return new GlobalVariableDeclaration(declaration);
+    }
+
+    private VariableDeclarationSyntax ParseVariableDeclarationSyntax(
+        bool consumeSemicolon)
+    {
+        Token varToken = Expect(
+            TokenKind.Var,
+            "此处需要 var。");
+
+        Token name = Expect(
+            TokenKind.Identifier,
+            "变量名必须是标识符。");
+
+        TypeSyntax? type = null;
+        if (Match(TokenKind.Colon))
+        {
+            type = ParseType();
+        }
+
+        Expect(
+            TokenKind.Equal,
+            "变量声明必须使用 '=' 初始化。");
+
+        Expression initializer = ParseExpression();
+
+        if (consumeSemicolon)
+        {
+            Expect(
+                TokenKind.Semicolon,
+                "变量声明后需要 ';'。");
+        }
+
+        return new VariableDeclarationSyntax(
+            varToken.Location,
+            name.Text,
+            name.Location,
+            type,
+            initializer);
+    }
+
+    private Statement ParseStatement()
+    {
+        if (Check(TokenKind.Fn))
+        {
+            throw Error(Current, "函数声明只能出现在顶层。");
+        }
+
+        switch (Current.Kind)
+        {
+            case TokenKind.LeftBrace:
+                return ParseBlockStatement();
+
+            case TokenKind.Var:
+                return new VariableDeclarationStatement(
+                    ParseVariableDeclarationSyntax(consumeSemicolon: true));
+
+            case TokenKind.Semicolon:
+            {
+                Token token = Advance();
+                return new EmptyStatement(token.Location);
+            }
+
+            case TokenKind.If:
+                return ParseIfStatement();
+
+            case TokenKind.While:
+                return ParseWhileStatement();
+
+            case TokenKind.For:
+                return ParseForStatement();
+
+            case TokenKind.Return:
+                return ParseReturnStatement();
+
+            case TokenKind.Break:
+            {
+                Token token = Advance();
+                Expect(
+                    TokenKind.Semicolon,
+                    "break 后需要 ';'。");
+                return new BreakStatement(token.Location);
+            }
+
+            case TokenKind.Continue:
+            {
+                Token token = Advance();
+                Expect(
+                    TokenKind.Semicolon,
+                    "continue 后需要 ';'。");
+                return new ContinueStatement(token.Location);
+            }
+
+            case TokenKind.Else:
+                throw Error(Current, "else 没有匹配的 if。");
+
+            default:
+                if (IsAssignmentStart())
+                {
+                    return ParseAssignmentStatement(
+                        consumeSemicolon: true);
+                }
+
+                return ParseExpressionStatement(consumeSemicolon: true);
+        }
+    }
+
+    private BlockStatement ParseBlockStatement()
+    {
+        Token openBrace = Expect(
+            TokenKind.LeftBrace,
+            "此处需要 '{'。");
+
+        var statements = new List<Statement>();
+
+        while (!Check(TokenKind.RightBrace) &&
+               !Check(TokenKind.EndOfFile))
+        {
+            statements.Add(ParseStatement());
+        }
+
+        Expect(
+            TokenKind.RightBrace,
+            "代码块缺少 '}'。");
+
+        return new BlockStatement(openBrace.Location, statements);
+    }
+
+    private IfStatement ParseIfStatement()
+    {
+        Token ifToken = Advance();
+        Expect(TokenKind.LeftParen, "if 后需要 '('。");
+        Expression condition = ParseExpression();
+        Expect(TokenKind.RightParen, "if 条件后需要 ')'。");
+
+        Statement thenStatement = ParseControlFlowBody();
+        Statement? elseStatement = null;
+
+        if (Match(TokenKind.Else))
+        {
+            elseStatement = ParseControlFlowBody();
+        }
+
+        return new IfStatement(
+            ifToken.Location,
+            condition,
+            thenStatement,
+            elseStatement);
+    }
+
+    private WhileStatement ParseWhileStatement()
+    {
+        Token whileToken = Advance();
+        Expect(TokenKind.LeftParen, "while 后需要 '('。");
+        Expression condition = ParseExpression();
+        Expect(TokenKind.RightParen, "while 条件后需要 ')'。");
+        Statement body = ParseControlFlowBody();
+
+        return new WhileStatement(
+            whileToken.Location,
+            condition,
+            body);
+    }
+
+    private ForStatement ParseForStatement()
+    {
+        Token forToken = Advance();
+        Expect(TokenKind.LeftParen, "for 后需要 '('。");
+
+        Statement? initializer = null;
+        if (!Check(TokenKind.Semicolon))
+        {
+            if (Check(TokenKind.Var))
+            {
+                initializer = new VariableDeclarationStatement(
+                    ParseVariableDeclarationSyntax(consumeSemicolon: false));
+            }
+            else if (IsAssignmentStart())
+            {
+                initializer = ParseAssignmentStatement(
+                    consumeSemicolon: false);
+            }
+            else
+            {
+                initializer = ParseExpressionStatement(
+                    consumeSemicolon: false);
+            }
+        }
+
+        Expect(TokenKind.Semicolon, "for 初始化部分后需要 ';'。");
+
+        Expression? condition = null;
+        if (!Check(TokenKind.Semicolon))
+        {
+            condition = ParseExpression();
+        }
+
+        Expect(TokenKind.Semicolon, "for 条件部分后需要 ';'。");
+
+        Statement? update = null;
+        if (!Check(TokenKind.RightParen))
+        {
+            if (Check(TokenKind.Var))
+            {
+                throw Error(
+                    Current,
+                    "for 的 update 部分不能声明变量。");
+            }
+
+            if (IsAssignmentStart())
+            {
+                update = ParseAssignmentStatement(
+                    consumeSemicolon: false);
+            }
+            else
+            {
+                update = ParseExpressionStatement(
+                    consumeSemicolon: false);
+            }
+        }
+
+        Expect(TokenKind.RightParen, "for 头部后需要 ')'。");
+
+        Statement body = ParseControlFlowBody();
+
+        return new ForStatement(
+            forToken.Location,
+            initializer,
+            condition,
+            update,
+            body);
+    }
+
+    private ReturnStatement ParseReturnStatement()
+    {
+        Token returnToken = Advance();
+        Expression? value = null;
+
+        if (!Check(TokenKind.Semicolon))
+        {
+            value = ParseExpression();
+        }
+
+        Expect(
+            TokenKind.Semicolon,
+            "return 语句后需要 ';'。");
+
+        return new ReturnStatement(
+            returnToken.Location,
+            value);
+    }
+
+    private Statement ParseControlFlowBody()
+    {
+        if (Check(TokenKind.Var))
+        {
+            throw Error(
+                Current,
+                "控制流语句的直接子语句不能是 var 声明，请使用 { } 包起来。");
+        }
+
+        return ParseStatement();
+    }
+
+    private AssignmentStatement ParseAssignmentStatement(
+        bool consumeSemicolon)
+    {
+        Token name = Expect(
+            TokenKind.Identifier,
+            "赋值左侧必须是变量名。");
+
+        Expect(TokenKind.Equal, "赋值需要 '='。");
+        Expression value = ParseExpression();
+
+        if (consumeSemicolon)
+        {
+            Expect(TokenKind.Semicolon, "赋值语句后需要 ';'。");
+        }
+
+        return new AssignmentStatement(
+            name.Location,
+            name.Text,
+            value);
+    }
+
+    private ExpressionStatement ParseExpressionStatement(
+        bool consumeSemicolon)
+    {
+        Expression expression = ParseExpression();
+
+        if (consumeSemicolon)
+        {
+            Expect(TokenKind.Semicolon, "表达式语句后需要 ';'。");
+        }
+
+        return new ExpressionStatement(expression);
+    }
+
+    private Expression ParseExpression()
+    {
+        return ParseLogicalOr();
+    }
+
+    private Expression ParseLogicalOr()
+    {
+        Expression expression = ParseLogicalAnd();
+
+        while (Check(TokenKind.OrOr))
+        {
+            Token operatorToken = Advance();
+            Expression right = ParseLogicalAnd();
+            expression = new BinaryExpression(
+                expression.Location,
+                BinaryOperator.LogicalOr,
+                operatorToken.Location,
+                expression,
+                right);
+        }
+
+        return expression;
+    }
+
+    private Expression ParseLogicalAnd()
+    {
+        Expression expression = ParseEquality();
+
+        while (Check(TokenKind.AndAnd))
+        {
+            Token operatorToken = Advance();
+            Expression right = ParseEquality();
+            expression = new BinaryExpression(
+                expression.Location,
+                BinaryOperator.LogicalAnd,
+                operatorToken.Location,
+                expression,
+                right);
+        }
+
+        return expression;
+    }
+
+    private Expression ParseEquality()
+    {
+        Expression expression = ParseRelational();
+
+        while (Check(TokenKind.EqualEqual) ||
+               Check(TokenKind.BangEqual))
+        {
+            Token operatorToken = Advance();
+            Expression right = ParseRelational();
+            expression = new BinaryExpression(
+                expression.Location,
+                operatorToken.Kind == TokenKind.EqualEqual
+                    ? BinaryOperator.Equal
+                    : BinaryOperator.NotEqual,
+                operatorToken.Location,
+                expression,
+                right);
+        }
+
+        return expression;
+    }
+
+    private Expression ParseRelational()
+    {
+        Expression expression = ParseAdditive();
+
+        while (Check(TokenKind.Less) ||
+               Check(TokenKind.LessEqual) ||
+               Check(TokenKind.Greater) ||
+               Check(TokenKind.GreaterEqual))
+        {
+            Token operatorToken = Advance();
+            Expression right = ParseAdditive();
+            BinaryOperator operatorKind = operatorToken.Kind switch
+            {
+                TokenKind.Less => BinaryOperator.Less,
+                TokenKind.LessEqual => BinaryOperator.LessOrEqual,
+                TokenKind.Greater => BinaryOperator.Greater,
+                _ => BinaryOperator.GreaterOrEqual
+            };
+
+            expression = new BinaryExpression(
+                expression.Location,
+                operatorKind,
+                operatorToken.Location,
+                expression,
+                right);
+        }
+
+        return expression;
+    }
+
+    private Expression ParseAdditive()
+    {
+        Expression expression = ParseMultiplicative();
+
+        while (Check(TokenKind.Plus) || Check(TokenKind.Minus))
+        {
+            Token operatorToken = Advance();
+            Expression right = ParseMultiplicative();
+            expression = new BinaryExpression(
+                expression.Location,
+                operatorToken.Kind == TokenKind.Plus
+                    ? BinaryOperator.Add
+                    : BinaryOperator.Subtract,
+                operatorToken.Location,
+                expression,
+                right);
+        }
+
+        return expression;
+    }
+
+    private Expression ParseMultiplicative()
+    {
+        Expression expression = ParseUnary();
+
+        while (Check(TokenKind.Star) ||
+               Check(TokenKind.Slash) ||
+               Check(TokenKind.Percent))
+        {
+            Token operatorToken = Advance();
+            Expression right = ParseUnary();
+            BinaryOperator operatorKind = operatorToken.Kind switch
+            {
+                TokenKind.Star => BinaryOperator.Multiply,
+                TokenKind.Slash => BinaryOperator.Divide,
+                _ => BinaryOperator.Modulo
+            };
+
+            expression = new BinaryExpression(
+                expression.Location,
+                operatorKind,
+                operatorToken.Location,
+                expression,
+                right);
+        }
+
+        return expression;
+    }
+
+    private Expression ParseUnary()
+    {
+        if (Check(TokenKind.Minus))
+        {
+            Token operatorToken = Advance();
+            Expression operand = ParseUnary();
+            return new UnaryExpression(
+                operatorToken.Location,
+                UnaryOperator.Negate,
+                operand);
+        }
+
+        if (Check(TokenKind.Bang))
+        {
+            Token operatorToken = Advance();
+            Expression operand = ParseUnary();
+            return new UnaryExpression(
+                operatorToken.Location,
+                UnaryOperator.LogicalNot,
+                operand);
+        }
+
+        return ParsePower();
+    }
+
+    private Expression ParsePower()
+    {
+        Expression expression = ParsePrimary();
+
+        if (Check(TokenKind.StarStar))
+        {
+            Token operatorToken = Advance();
+
+            // ** 的右侧允许一元表达式，实现右结合：
+            // 2 ** 3 ** 2 = 2 ** (3 ** 2)，2 ** -3 = 2 ** (-3)。
+            Expression right = ParseUnary();
+
+            expression = new BinaryExpression(
+                expression.Location,
+                BinaryOperator.Power,
+                operatorToken.Location,
+                expression,
+                right);
+        }
+
+        return expression;
+    }
+
+    private Expression ParsePrimary()
+    {
+        switch (Current.Kind)
+        {
+            case TokenKind.IntegerLiteral:
+            {
+                Token token = Advance();
+                return new IntLiteralExpression(token.Location, token.Text);
+            }
+
+            case TokenKind.RealLiteral:
+            {
+                Token token = Advance();
+                return new RealLiteralExpression(token.Location, token.Text);
+            }
+
+            case TokenKind.True:
+            case TokenKind.False:
+            {
+                Token token = Advance();
+                return new BoolLiteralExpression(
+                    token.Location,
+                    token.Kind == TokenKind.True);
+            }
+
+            case TokenKind.StringLiteral:
+            {
+                Token token = Advance();
+                return new StringLiteralExpression(
+                    token.Location,
+                    token.StringValue ?? string.Empty);
+            }
+
+            case TokenKind.Identifier:
+                return ParseIdentifierOrCall();
+
+            case TokenKind.LeftParen:
+            {
+                Advance();
+                Expression expression = ParseExpression();
+                Expect(
+                    TokenKind.RightParen,
+                    "括号表达式需要 ')'。");
+                return expression;
+            }
+
+            default:
+                throw Error(Current, "此处需要表达式。");
+        }
+    }
+
+    private Expression ParseIdentifierOrCall()
+    {
+        Token name = Advance();
+
+        if (!Match(TokenKind.LeftParen))
+        {
+            return new IdentifierExpression(name.Location, name.Text);
+        }
+
+        var arguments = new List<Expression>();
+
+        if (!Check(TokenKind.RightParen))
+        {
+            do
+            {
+                arguments.Add(ParseExpression());
+            }
+            while (Match(TokenKind.Comma));
+        }
+
+        Expect(
+            TokenKind.RightParen,
+            "函数调用需要 ')'。");
+
+        return new CallExpression(
+            name.Location,
+            name.Text,
+            arguments);
+    }
+
+    private TypeSyntax ParseType()
+    {
+        Token token = Current;
+        TypeRef? type = token.Kind switch
+        {
+            TokenKind.Int => TypeRef.Int,
+            TokenKind.Real => TypeRef.Real,
+            TokenKind.Bool => TypeRef.Bool,
+            TokenKind.String => TypeRef.String,
+            TokenKind.Void => TypeRef.Void,
+            _ => null
+        };
+
+        if (type is null)
+        {
+            throw Error(
+                token,
+                "此处需要 int、real、bool、string 或 void 类型名。");
+        }
+
+        Advance();
+        return new TypeSyntax(token.Location, type.Value);
+    }
+
+    private bool IsAssignmentStart()
+    {
+        return Check(TokenKind.Identifier) &&
+               Peek(1).Kind == TokenKind.Equal;
+    }
+
+    private bool Check(TokenKind kind)
+    {
+        return Current.Kind == kind;
+    }
+
+    private Token Advance()
+    {
+        Token token = Current;
+
+        if (token.Kind != TokenKind.EndOfFile)
+        {
+            _position++;
+        }
+
+        return token;
+    }
+
+    private bool Match(TokenKind kind)
+    {
+        if (!Check(kind))
+        {
+            return false;
+        }
+
+        Advance();
+        return true;
+    }
+
+    private Token Expect(TokenKind kind, string message)
+    {
+        if (Check(kind))
+        {
+            return Advance();
+        }
+
+        throw Error(Current, message);
+    }
+
+    private Token Peek(int offset)
+    {
+        int index = _position + offset;
+        return index < _tokens.Count
+            ? _tokens[index]
+            : _tokens[^1];
+    }
+
+    private Token Current => _tokens[_position];
+
+    private static CompileException Error(
+        Token token,
+        string message)
+    {
+        return new CompileException(token.Location, message);
+    }
+}

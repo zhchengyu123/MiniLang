@@ -1,0 +1,228 @@
+using System.IO;
+using MiniLang.Cli;
+using Xunit;
+
+namespace MiniLang.Tests;
+
+public sealed class ExamplesTests
+{
+    private static readonly (string FileName, string ExpectedOutput)[]
+        SourceExamples =
+    [
+        (
+            "hello.ml",
+            "Hello, MiniLang!\ntrue\n3.14159\n"
+        ),
+        (
+            "fib.ml",
+            "55\n"
+        ),
+        (
+            "numbers.ml",
+            "1267650600228229401496703205376\n" +
+            "1267650600228229401496703205377\n" +
+            "0.3\n" +
+            "0.25\n" +
+            "3.0\n" +
+            "2\n" +
+            "7\n"
+        ),
+        (
+            "control.ml",
+            "16\n3\n2\n1\n"
+        )
+    ];
+
+    [Fact]
+    public void Examples_SourceProgramsRunWithExpectedOutput()
+    {
+        string examples = Path.Combine(
+            FindRepositoryRoot(),
+            "examples");
+
+        foreach ((string fileName, string expectedOutput) in
+                 SourceExamples)
+        {
+            CliResult result = Invoke(
+                "run",
+                Path.Combine(examples, fileName));
+
+            Assert.Equal(0, result.ExitCode);
+            Assert.Equal(expectedOutput, result.Output);
+            Assert.Equal(string.Empty, result.Error);
+        }
+    }
+
+    [Fact]
+    public void Examples_CompilerDisassemblerAssemblerPipeline()
+    {
+        using var temp = new TempDirectory();
+        string examples = Path.Combine(
+            FindRepositoryRoot(),
+            "examples");
+
+        foreach ((string fileName, string expectedOutput) in
+                 SourceExamples)
+        {
+            string sourcePath = Path.Combine(examples, fileName);
+            string compiledPath = temp.GetPath(
+                fileName + ".compiled.mlbc");
+            string textPath = temp.GetPath(
+                fileName + ".disasm.mlasm");
+            string reassembledPath = temp.GetPath(
+                fileName + ".reassembled.mlbc");
+
+            AssertSuccess(Invoke(
+                "compile",
+                sourcePath,
+                "-o",
+                compiledPath));
+            AssertOutput(
+                Invoke("exec", compiledPath),
+                expectedOutput);
+            AssertSuccess(Invoke(
+                "disasm",
+                compiledPath,
+                "-o",
+                textPath));
+            AssertSuccess(Invoke(
+                "asm",
+                textPath,
+                "-o",
+                reassembledPath));
+            AssertOutput(
+                Invoke("exec", reassembledPath),
+                expectedOutput);
+
+            Assert.Equal(
+                File.ReadAllBytes(compiledPath),
+                File.ReadAllBytes(reassembledPath));
+        }
+    }
+
+    [Fact]
+    public void Examples_AssemblyProgramRunsAndRoundTrips()
+    {
+        using var temp = new TempDirectory();
+        string textPath = Path.Combine(
+            FindRepositoryRoot(),
+            "examples",
+            "countdown.mlasm");
+        string compiledPath = temp.GetPath("countdown.mlbc");
+        string disassemblyPath = temp.GetPath(
+            "countdown.roundtrip.mlasm");
+        string reassembledPath = temp.GetPath(
+            "countdown.roundtrip.mlbc");
+        const string expectedOutput = "3\n2\n1\n";
+
+        AssertSuccess(Invoke(
+            "asm",
+            textPath,
+            "-o",
+            compiledPath));
+        AssertOutput(
+            Invoke("exec", compiledPath),
+            expectedOutput);
+        AssertSuccess(Invoke(
+            "disasm",
+            compiledPath,
+            "-o",
+            disassemblyPath));
+        AssertSuccess(Invoke(
+            "asm",
+            disassemblyPath,
+            "-o",
+            reassembledPath));
+        AssertOutput(
+            Invoke("exec", reassembledPath),
+            expectedOutput);
+
+        Assert.Equal(
+            File.ReadAllBytes(compiledPath),
+            File.ReadAllBytes(reassembledPath));
+    }
+
+    private static void AssertSuccess(CliResult result)
+    {
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal(string.Empty, result.Output);
+        Assert.Equal(string.Empty, result.Error);
+    }
+
+    private static void AssertOutput(
+        CliResult result,
+        string expectedOutput)
+    {
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal(expectedOutput, result.Output);
+        Assert.Equal(string.Empty, result.Error);
+    }
+
+    private static CliResult Invoke(params string[] args)
+    {
+        var output = new StringWriter { NewLine = "\n" };
+        var error = new StringWriter { NewLine = "\n" };
+        int exitCode = CliApplication.Run(args, output, error);
+        return new CliResult(
+            exitCode,
+            output.ToString(),
+            error.ToString());
+    }
+
+    private static string FindRepositoryRoot()
+    {
+        DirectoryInfo? directory =
+            new(AppContext.BaseDirectory);
+
+        while (directory is not null)
+        {
+            if (File.Exists(Path.Combine(
+                    directory.FullName,
+                    "MiniLang.slnx")))
+            {
+                return directory.FullName;
+            }
+
+            directory = directory.Parent;
+        }
+
+        throw new InvalidOperationException(
+            "找不到包含 MiniLang.slnx 的仓库根目录。");
+    }
+
+    private readonly record struct CliResult(
+        int ExitCode,
+        string Output,
+        string Error);
+
+    private sealed class TempDirectory : IDisposable
+    {
+        public TempDirectory()
+        {
+            Root = Path.Combine(
+                Path.GetTempPath(),
+                "MiniLangExamplesTests_" +
+                Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(Root);
+        }
+
+        public string Root { get; }
+
+        public string GetPath(string fileName)
+        {
+            return Path.Combine(Root, fileName);
+        }
+
+        public void Dispose()
+        {
+            try
+            {
+                Directory.Delete(Root, recursive: true);
+            }
+            catch
+            {
+                // 临时目录清理失败不影响测试结果。
+            }
+        }
+    }
+}

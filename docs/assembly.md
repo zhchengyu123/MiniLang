@@ -1,0 +1,283 @@
+# MiniLang `.mlasm` 汇编格式
+
+`.mlasm` 是 MiniLang 字节码的文本表示，由
+[MiniLangAssembler](../src/MiniLang.Assembler/MiniLangAssembler.cs)
+汇编为 `.mlbc`，由
+[MiniLangDisassembler](../src/MiniLang.Disassembler/MiniLangDisassembler.cs)
+反汇编生成。它不是源语言：没有类型推导、变量初始化语法或隐式转换。
+
+- 输入：UTF-8，可带 UTF-8 BOM。
+- 注释：分号 `;` 到行尾。字符串中的分号不是注释。
+- 空白：空格、制表符和空行可自由使用；标签和指令必须各自独占一行。
+- 标识符：首字符为 Unicode 字母、`_` 或 `$`，后续为字母、数字、`_` 或
+  `$`；区分大小写。与源语言不同，汇编标识符允许 `$`。
+- 指令助记符和伪指令区分大小写，必须使用小写形式。
+- 汇编错误格式：`path:line:column: error: message`。遇到第一个错误就停止。
+
+## 1. 文件结构
+
+一个 `.mlasm` 文件按顺序包含：
+
+1. 可选的 `.precision`；
+2. 必需的 `.entry`；
+3. 零个或多个 `.file`；
+4. 零个或多个 `.const` / `.global`；
+5. 一个或多个 `.func ... .endfunc` 函数块。
+
+`.precision` 如果出现，必须在 `.entry` 之前且最多一次；`.entry` 必须出现
+恰好一次。`.file` 只能出现在 `.entry` 之后、任何 `.const`/`.global`/
+`.func` 之前。`.const` 和 `.global` 只能出现在第一个 `.func` 之前；两者
+之间可以任意交错。
+
+函数可以依次声明多个；第一个函数开始后不能再出现 `.const`/`.global`。
+`.func` 不能嵌套，每个 `.func` 必须有匹配的 `.endfunc`。
+
+### 1.1 `.precision`
+
+```text
+.precision 50
+```
+
+设置模块的实数精度（有效十进制数字位数），必须为正整数，默认 50。
+
+### 1.2 `.entry`
+
+```text
+.entry main
+```
+
+指定入口函数。入口函数必须在函数表中存在、没有参数并返回 `void`；它不必
+是函数表中的第一个函数。
+
+### 1.3 `.file`
+
+```text
+.file 0 "sample.ml"
+```
+
+声明调试文件表。`id` 从 0 开始，所有 `.file` 的 ID 必须恰好覆盖
+`0..n-1` 且不能重复；声明顺序不必等于 ID 顺序，规范输出按 ID 升序排列。
+路径使用与字符串常量相同的双引号转义规则。只有声明了 `.file` 的模块才有
+调试信息；调试信息存在时至少有一个文件。
+
+### 1.4 `.const`
+
+```text
+.const c0: int = 42
+.const r: real = 1.5
+.const ok: bool = true
+.const message: string = "hello"
+```
+
+每个 `.const` 向常量池追加一个条目，**不进行去重**。常量名只在汇编文本中
+使用，不写入模块；反汇编时会按池顺序重新命名为 `c0`、`c1` 等。常量名在
+常量命名空间中唯一。
+
+类型与字面量：
+
+- `int`：任意十进制整数，可带 `+` 或 `-`；不允许小数点或指数；
+- `real`：整数、小数点形式、指数形式，或 `NaN`、`Infinity`、
+  `+Infinity`、`-Infinity`；按模块精度舍入；
+- `bool`：`true` 或 `false`；
+- `string`：双引号字符串，支持 `\"`、`\\`、`\n`、`\r`、`\t`、`\uXXXX`。
+
+`push` 只接受常量名，不能直接写立即数：
+
+```text
+push c0
+```
+
+### 1.5 `.global`
+
+```text
+.global counter: int
+```
+
+按声明顺序建立全局槽。全局变量名必须唯一，类型是 `int`、`real`、`bool`
+或 `string`；全局变量没有初始值，运行时由 `init_global` 初始化。
+
+### 1.6 `.func` / `.local` / `.endfunc`
+
+```text
+.func add(a: int, b: int) -> int
+    .local temp: int
+    ...
+.endfunc
+```
+
+- 函数名、参数名/类型和返回类型必须全部显式写出。
+- 参数按从左到右先占槽，`.local` 按声明顺序随后占槽。
+- 参数与局部变量不能同名；函数名不能重复。
+- 返回类型可以是 `void`；参数和局部变量类型不能是 `void`。
+- `.local` 必须出现在第一个标签、第一个 `.loc` 或第一条指令之前。
+- 每个函数至少需要一条指令。
+- 函数体内不能出现其他 `.func`，也不能出现 `.precision`/`.entry`/`.file`/
+  `.const`/`.global`。
+
+### 1.7 标签
+
+标签单独占一行：
+
+```text
+loop:
+    load_local i
+    ...
+    jump loop
+```
+
+- 标签在函数内唯一，作用域限于当前函数；
+- 可以前向或后向引用；
+- 标签指向下一条实际指令，`.loc` 可以出现在标签和指令之间；
+- 标签后必须有指令（不能停在 `.endfunc` 或文件末尾）；
+- 未被引用的标签不会写入模块，反汇编时也不会输出。
+
+### 1.8 `.loc` 调试位置
+
+```text
+.loc 0 12 5 123
+```
+
+格式为 `.loc fileId line column offset`：
+
+- `fileId` 必须是 `.file` 文件表中的有效 ID；
+- `line` 和 `column` 从 1 开始，`offset` 从 0 开始；
+- 绑定到下一条指令；
+- 同一指令最多一个 `.loc`；即使中间夹着标签，连续两个 `.loc` 仍然报错；
+- `.loc` 后必须有一条指令，不能停在 `.endfunc` 前；
+- 没有 `.file` 时不能使用 `.loc`。
+
+## 2. 指令格式
+
+每条指令独占一行，操作码之后的操作数使用空格分隔；多操作数使用逗号：
+
+```text
+push c0
+load_local x
+jump L0
+jump_if_false L1
+call add, 2
+call_builtin print_int, 1
+return_void
+```
+
+操作数形式：
+
+| 指令 | 操作数 | 说明 |
+| --- | --- | --- |
+| `push` | 常量名 | 压入对应常量 |
+| `pop`、`dup` | 无 | 栈操作 |
+| `load_local`、`store_local` | 局部变量名 | 槽索引由参数/局部变量声明解析 |
+| `load_global`、`store_global`、`init_global` | 全局变量名 | 全局槽索引 |
+| `add`、`sub`、`mul`、`div`、`mod`、`neg`、`pow` | 无 | 数值运算 |
+| `eq`、`ne`、`lt`、`le`、`gt`、`ge` | 无 | 比较 |
+| `not`、`i2r` | 无 | 布尔非、int 转 real |
+| `jump`、`jump_if_false` | 标签名 | 目标为函数内指令索引 |
+| `call` | 函数名, 参数数量 | 目标函数必须存在，数量必须匹配 |
+| `call_builtin` | 内置符号名, 参数数量 | 符号和数量必须匹配 |
+| `return`、`return_void` | 无 | 函数返回 |
+
+内置符号名与 ID 的完整对应表见 [bytecode.md](bytecode.md)，例如
+`print_int`、`abs_real`、`sqrt_real`、`to_string_int`。
+
+汇编器不进行静态栈类型检查。符号、索引、调用数量和内置符号会在第二遍
+解析；栈形状和实际类型由 VM 在运行时检查。因此，某些结构合法但栈类型
+不匹配的 `.mlasm` 仍能汇编成功，但执行时会报告运行时错误。
+
+## 3. 字面量细节
+
+- `int` 常量支持任意精度和可选符号，例如 `-12345678901234567890`；
+- `real` 常量支持 `.5`、`1.`、`1.25`、`1e3`、`-1.5e-3`，以及
+  `NaN`、`Infinity`、`+Infinity`、`-Infinity`；解析时按 `.precision`
+  舍入（默认 50）；
+- `bool` 只接受小写 `true`、`false`；
+- `string` 和 `.file` 路径使用双引号；支持的转义为
+  `\"`、`\\`、`\n`、`\r`、`\t`、`\uXXXX`；
+- 未知转义、未闭合字符串、未知字符、未知指令/伪指令都会产生带
+  行列号的汇编错误。
+
+## 4. 符号解析与两遍处理
+
+汇编器按两遍处理：
+
+1. 解析所有行，建立 `.file` 表、常量、全局变量、函数、参数、局部变量、
+   标签和指令中间表示，并绑定 `.loc` 到下一条指令；
+2. 解析第二遍引用的常量、全局、局部槽、标签、函数和内置符号，构造
+   真实操作数，生成 `BytecodeModule`，最后调用 `ModuleValidator.Validate`。
+
+因此可以实现：
+
+- 调用在函数定义之前出现的函数；
+- 跳转到后面定义的标签；
+- `.entry` 指向文件中任何位置声明的入口函数。
+
+但所有符号都必须在对应命名空间中存在，且调用数量、内置符号、索引和
+跳转目标必须合法。
+
+名字空间彼此独立：常量名、全局名、函数名、参数/局部变量名和函数内标签
+各自在自己的名字空间内检查唯一性。一个名称可以出现在不同类型的名字
+空间中。
+
+## 5. 规范 `.mlasm` 输出
+
+反汇编器生成确定的规范文本：
+
+- UTF-8 文本内容（不写 BOM）、LF 换行、无行尾空格；
+- 文件末尾保留一个换行；
+- 顺序固定为 `.precision`、`.entry`、`.file`（若有）、`.const`、
+  `.global`、函数；
+- 每个非空的 `.const` 段、`.global` 段和每个函数块之前各保留一个空行
+  （空段不输出）；`const` 段按常量池顺序写，`global` 段按全局槽顺序写，
+  函数按函数表顺序写，函数之间也有空行；
+- 常量名固定生成 `c0`、`c1`...；跳转目标标签按目标指令索引升序固定生成
+  `L0`、`L1`...，且只生成被 `jump`/`jump_if_false` 引用的标签；
+- `.precision` 总是输出；
+- 函数头参数写成 `name: type`，多个参数用 `, ` 分隔：
+  `.func add(a: int, b: int) -> int`；
+- `.func`、`.endfunc` 和标签顶格；
+- `.local`、`.loc` 和指令缩进 4 个空格；
+- `.local` 在标签/指令之前；如果有 `.loc`，输出在标签之后、指令之前；
+- 只有调试信息中存在跨度的指令才输出 `.loc`；
+- 字符串和 `.file` 路径中可打印 ASCII 原样输出，双引号和反斜杠使用
+  `\"`、`\\`，其余字符使用大写十六进制 `\uXXXX`（例如换行是
+  `\u000A`）；
+- `real` 常量使用与 `toString(real)` / `print(real)` 相同的格式；
+  `int` 使用十进制，`bool` 使用 `true`/`false`。
+
+因此，对于任意合法模块 `M`，`Assemble(Disassemble(M))` 应产生与 `M`
+等价的数据；对于规范文本 `T`，`Disassemble(Assemble(T))` 应等于 `T`。
+
+## 6. 示例
+
+下面的文本是规范格式示例：打印全局变量中保存的 42。
+
+```text
+.precision 50
+.entry main
+.file 0 "sample.ml"
+
+.const c0: int = 42
+
+.global result: int
+
+.func main() -> void
+    .local x: int
+    .loc 0 3 5 12
+    push c0
+    store_local x
+    load_local x
+    init_global result
+    load_global result
+    call_builtin print_int, 1
+    return_void
+.endfunc
+```
+
+对应的汇编命令行示例：
+
+```powershell
+dotnet run --project src/MiniLang.Cli -- asm program.mlasm -o program.mlbc
+dotnet run --project src/MiniLang.Cli -- exec program.mlbc
+dotnet run --project src/MiniLang.Cli -- disasm program.mlbc
+```
+
+更多 CLI 选项和退出码见 [cli.md](cli.md)。

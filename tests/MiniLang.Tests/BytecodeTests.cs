@@ -1,0 +1,472 @@
+using System.Numerics;
+using System.Text;
+using MiniLang.Core;
+using MiniLang.Core.Builtins;
+using MiniLang.Core.Bytecode;
+using MiniLang.Numerics;
+using Xunit;
+
+namespace MiniLang.Tests;
+
+public sealed class BytecodeTests
+{
+    private static readonly RealContext Context = RealContext.Default;
+
+    [Fact]
+    public void ModuleValidator_AcceptsSampleModule()
+    {
+        ModuleValidator.Validate(CreateSampleModule());
+    }
+
+    [Fact]
+    public void BytecodeSerializer_RoundTripsSampleModule()
+    {
+        BytecodeModule original = CreateSampleModule();
+        byte[] bytes = BytecodeSerializer.Serialize(original);
+
+        Assert.Equal("MLBC", Encoding.ASCII.GetString(bytes, 0, 4));
+        Assert.Equal((byte)1, bytes[4]);
+        Assert.Equal((byte)0, bytes[5]);
+        Assert.Equal((byte)1, bytes[6]);
+        Assert.Equal((byte)0, bytes[7]);
+
+        BytecodeModule loaded = BytecodeSerializer.Deserialize(bytes);
+
+        AssertModulesEqual(original, loaded);
+        Assert.Equal(bytes, BytecodeSerializer.Serialize(loaded));
+        Assert.Equal(new BigInteger(42), loaded.Constants[0].AsInt());
+        Assert.True(loaded.Constants[4].AsReal().IsNaN);
+        Assert.Equal("你好, MiniLang", loaded.Constants[10].AsString());
+        Assert.Equal("$script", loaded.Functions[0].Name);
+        Assert.Equal("add", loaded.Functions[1].Name);
+        Assert.Equal("sample.ml", loaded.DebugInfo!.Files[0]);
+        Assert.Equal(3, loaded.DebugInfo.FunctionSpans[0].Count);
+    }
+
+    [Fact]
+    public void BytecodeSerializer_RoundTripsModuleWithoutDebugInfo()
+    {
+        FunctionInfo entry = Entry(new Instruction(OpCode.ReturnVoid));
+        var module = new BytecodeModule(
+            50,
+            0,
+            Array.Empty<Value>(),
+            Array.Empty<GlobalInfo>(),
+            new[] { entry });
+
+        byte[] bytes = BytecodeSerializer.Serialize(module);
+        BytecodeModule loaded = BytecodeSerializer.Deserialize(bytes);
+
+        AssertModulesEqual(module, loaded);
+        Assert.Equal((byte)0, bytes[6]);
+        Assert.Null(loaded.DebugInfo);
+    }
+
+    [Fact]
+    public void ModuleValidator_RejectsInvalidEntrySignatures()
+    {
+        var withParameter = new FunctionInfo(
+            "main",
+            TypeRef.Void,
+            new[] { TypeRef.Int },
+            new[] { "x" },
+            Array.Empty<TypeRef>(),
+            Array.Empty<string>(),
+            new[] { new Instruction(OpCode.ReturnVoid) });
+
+        Assert.Throws<BytecodeValidationException>(
+            () => ModuleValidator.Validate(CreateModule(new[] { withParameter })));
+
+        FunctionInfo withValueReturn = new(
+            "$script",
+            TypeRef.Int,
+            Array.Empty<TypeRef>(),
+            Array.Empty<string>(),
+            Array.Empty<TypeRef>(),
+            Array.Empty<string>(),
+            new[] { new Instruction(OpCode.Return) });
+
+        Assert.Throws<BytecodeValidationException>(
+            () => ModuleValidator.Validate(CreateModule(new[] { withValueReturn })));
+    }
+
+    [Fact]
+    public void ModuleValidator_RejectsInvalidInstructionReferences()
+    {
+        var unknownOpcode = new BytecodeModule(
+            50,
+            0,
+            Array.Empty<Value>(),
+            Array.Empty<GlobalInfo>(),
+            new[]
+            {
+                Entry(
+                    new Instruction((OpCode)0xFF),
+                    new Instruction(OpCode.ReturnVoid))
+            });
+
+        Assert.Throws<BytecodeValidationException>(
+            () => ModuleValidator.Validate(unknownOpcode));
+
+        var badJump = new BytecodeModule(
+            50,
+            0,
+            Array.Empty<Value>(),
+            Array.Empty<GlobalInfo>(),
+            new[]
+            {
+                Entry(
+                    new Instruction(OpCode.Jump, 5),
+                    new Instruction(OpCode.ReturnVoid))
+            });
+
+        Assert.Throws<BytecodeValidationException>(
+            () => ModuleValidator.Validate(badJump));
+
+        var matchingCallee = new FunctionInfo(
+            "callee",
+            TypeRef.Void,
+            Array.Empty<TypeRef>(),
+            Array.Empty<string>(),
+            Array.Empty<TypeRef>(),
+            Array.Empty<string>(),
+            new[] { new Instruction(OpCode.ReturnVoid) });
+
+        var badCall = new BytecodeModule(
+            50,
+            0,
+            Array.Empty<Value>(),
+            Array.Empty<GlobalInfo>(),
+            new[]
+            {
+                Entry(
+                    new Instruction(OpCode.Call, 1, 1),
+                    new Instruction(OpCode.ReturnVoid)),
+                matchingCallee
+            });
+
+        Assert.Throws<BytecodeValidationException>(
+            () => ModuleValidator.Validate(badCall));
+
+        var badBuiltin = new BytecodeModule(
+            50,
+            0,
+            Array.Empty<Value>(),
+            Array.Empty<GlobalInfo>(),
+            new[]
+            {
+                Entry(
+                    new Instruction(OpCode.CallBuiltin, 999, 1),
+                    new Instruction(OpCode.ReturnVoid))
+            });
+
+        Assert.Throws<BytecodeValidationException>(
+            () => ModuleValidator.Validate(badBuiltin));
+    }
+
+    [Fact]
+    public void ModuleValidator_RejectsNameAndTypeErrors()
+    {
+        FunctionInfo entry = Entry(new Instruction(OpCode.ReturnVoid));
+
+        var duplicateFunction = new BytecodeModule(
+            50,
+            0,
+            Array.Empty<Value>(),
+            Array.Empty<GlobalInfo>(),
+            new[]
+            {
+                entry,
+                Entry(new Instruction(OpCode.ReturnVoid))
+            });
+
+        Assert.Throws<BytecodeValidationException>(
+            () => ModuleValidator.Validate(duplicateFunction));
+
+        var duplicateParameters = new FunctionInfo(
+            "f",
+            TypeRef.Void,
+            new[] { TypeRef.Int, TypeRef.Int },
+            new[] { "a", "a" },
+            Array.Empty<TypeRef>(),
+            Array.Empty<string>(),
+            new[] { new Instruction(OpCode.ReturnVoid) });
+
+        var duplicateParameterModule = new BytecodeModule(
+            50,
+            0,
+            Array.Empty<Value>(),
+            Array.Empty<GlobalInfo>(),
+            new[] { entry, duplicateParameters });
+
+        Assert.Throws<BytecodeValidationException>(
+            () => ModuleValidator.Validate(duplicateParameterModule));
+
+        var invalidGlobalName = new BytecodeModule(
+            50,
+            0,
+            Array.Empty<Value>(),
+            new[] { new GlobalInfo("1bad", TypeRef.Int) },
+            new[] { entry });
+
+        Assert.Throws<BytecodeValidationException>(
+            () => ModuleValidator.Validate(invalidGlobalName));
+
+        var voidGlobal = new BytecodeModule(
+            50,
+            0,
+            Array.Empty<Value>(),
+            new[] { new GlobalInfo("g", TypeRef.Void) },
+            new[] { entry });
+
+        Assert.Throws<BytecodeValidationException>(
+            () => ModuleValidator.Validate(voidGlobal));
+    }
+
+    [Fact]
+    public void ModuleValidator_RejectsRealConstantsBeyondPrecision()
+    {
+        BigReal constant = BigReal.FromFinite(new BigInteger(1234), 0);
+        var module = new BytecodeModule(
+            2,
+            0,
+            new[] { Value.FromReal(constant) },
+            Array.Empty<GlobalInfo>(),
+            new[] { Entry(new Instruction(OpCode.ReturnVoid)) });
+
+        Assert.Throws<BytecodeValidationException>(
+            () => ModuleValidator.Validate(module));
+    }
+
+    [Fact]
+    public void ModuleValidator_RejectsInvalidDebugSpans()
+    {
+        FunctionInfo entry = Entry(new Instruction(OpCode.ReturnVoid));
+        var debug = new DebugInfo(
+            new[] { "sample.ml" },
+            new IReadOnlyList<DebugSpan>[]
+            {
+                new[]
+                {
+                    new DebugSpan(0, 0, 1, 1, 0),
+                    new DebugSpan(0, 0, 1, 1, 0)
+                }
+            });
+
+        var module = new BytecodeModule(
+            50,
+            0,
+            Array.Empty<Value>(),
+            Array.Empty<GlobalInfo>(),
+            new[] { entry },
+            debug);
+
+        Assert.Throws<BytecodeValidationException>(
+            () => ModuleValidator.Validate(module));
+    }
+
+    [Fact]
+    public void BytecodeSerializer_RejectsMalformedBytecode()
+    {
+        byte[] bytes = BytecodeSerializer.Serialize(CreateSampleModule());
+
+        byte[] wrongMagic = bytes.ToArray();
+        wrongMagic[0] = 0;
+        Assert.Throws<BytecodeFormatException>(
+            () => BytecodeSerializer.Deserialize(wrongMagic));
+
+        byte[] wrongVersion = bytes.ToArray();
+        wrongVersion[4] = 2;
+        Assert.Throws<BytecodeFormatException>(
+            () => BytecodeSerializer.Deserialize(wrongVersion));
+
+        byte[] reservedFlags = bytes.ToArray();
+        reservedFlags[6] |= 0x02;
+        Assert.Throws<BytecodeFormatException>(
+            () => BytecodeSerializer.Deserialize(reservedFlags));
+
+        Assert.Throws<BytecodeFormatException>(
+            () => BytecodeSerializer.Deserialize(bytes[..^1]));
+
+        byte[] withTrailingByte = bytes.Concat(new byte[] { 0 }).ToArray();
+        Assert.Throws<BytecodeFormatException>(
+            () => BytecodeSerializer.Deserialize(withTrailingByte));
+
+        Assert.Throws<BytecodeFormatException>(
+            () => BytecodeSerializer.Deserialize(ReadOnlySpan<byte>.Empty));
+
+        byte[] invalidEntryId = bytes.ToArray();
+        invalidEntryId[12] = 99;
+        Assert.Throws<BytecodeValidationException>(
+            () => BytecodeSerializer.Deserialize(invalidEntryId));
+    }
+
+    private static FunctionInfo Entry(params Instruction[] instructions)
+    {
+        return new FunctionInfo(
+            "$script",
+            TypeRef.Void,
+            Array.Empty<TypeRef>(),
+            Array.Empty<string>(),
+            Array.Empty<TypeRef>(),
+            Array.Empty<string>(),
+            instructions);
+    }
+
+    private static BytecodeModule CreateModule(FunctionInfo[] functions)
+    {
+        return new BytecodeModule(
+            50,
+            0,
+            Array.Empty<Value>(),
+            Array.Empty<GlobalInfo>(),
+            functions);
+    }
+
+    private static BytecodeModule CreateSampleModule()
+    {
+        var constants = new List<Value>
+        {
+            Value.FromInt(42),
+            Value.FromInt(
+                BigInteger.Parse("-123456789012345678901234567890")),
+            Value.FromReal(BigReal.Parse("2.5", Context)),
+            Value.FromReal(BigReal.Zero),
+            Value.FromReal(BigReal.NaN),
+            Value.FromReal(BigReal.PositiveInfinity),
+            Value.FromReal(BigReal.NegativeInfinity),
+            Value.FromReal(BigReal.Parse("1e-3", Context)),
+            Value.FromBool(true),
+            Value.FromBool(false),
+            Value.FromString("你好, MiniLang"),
+            Value.FromString(string.Empty)
+        };
+
+        var globals = new List<GlobalInfo>
+        {
+            new("g", TypeRef.Int),
+            new("r", TypeRef.Real)
+        };
+
+        var script = new FunctionInfo(
+            "$script",
+            TypeRef.Void,
+            Array.Empty<TypeRef>(),
+            Array.Empty<string>(),
+            Array.Empty<TypeRef>(),
+            Array.Empty<string>(),
+            new[]
+            {
+                new Instruction(OpCode.Push, 0),
+                new Instruction(
+                    OpCode.CallBuiltin,
+                    (int)BuiltinId.PrintInt,
+                    1),
+                new Instruction(OpCode.ReturnVoid)
+            });
+
+        var add = new FunctionInfo(
+            "add",
+            TypeRef.Int,
+            new[] { TypeRef.Int, TypeRef.Int },
+            new[] { "a", "b" },
+            new[] { TypeRef.Int },
+            new[] { "sum" },
+            new[]
+            {
+                new Instruction(OpCode.LoadLocal, 0),
+                new Instruction(OpCode.LoadLocal, 1),
+                new Instruction(OpCode.Add),
+                new Instruction(OpCode.StoreLocal, 2),
+                new Instruction(OpCode.LoadLocal, 2),
+                new Instruction(OpCode.Return)
+            });
+
+        var debug = new DebugInfo(
+            new[] { "sample.ml", "lib.ml" },
+            new IReadOnlyList<DebugSpan>[]
+            {
+                new[]
+                {
+                    new DebugSpan(0, 0, 1, 1, 0),
+                    new DebugSpan(1, 0, 2, 5, 10),
+                    new DebugSpan(2, 0, 3, 1, 20)
+                },
+                new[]
+                {
+                    new DebugSpan(0, 1, 10, 1, 100),
+                    new DebugSpan(5, 1, 10, 20, 140)
+                }
+            });
+
+        return new BytecodeModule(
+            RealContext.DefaultPrecision,
+            0,
+            constants,
+            globals,
+            new[] { script, add },
+            debug);
+    }
+
+    private static void AssertModulesEqual(
+        BytecodeModule expected,
+        BytecodeModule actual)
+    {
+        Assert.Equal(expected.Precision, actual.Precision);
+        Assert.Equal(expected.EntryFunctionId, actual.EntryFunctionId);
+        Assert.Equal(
+            expected.Constants.ToArray(),
+            actual.Constants.ToArray());
+        Assert.Equal(
+            expected.Globals.ToArray(),
+            actual.Globals.ToArray());
+        Assert.Equal(expected.Functions.Count, actual.Functions.Count);
+
+        for (int index = 0; index < expected.Functions.Count; index++)
+        {
+            FunctionInfo expectedFunction = expected.Functions[index];
+            FunctionInfo actualFunction = actual.Functions[index];
+
+            Assert.Equal(expectedFunction.Name, actualFunction.Name);
+            Assert.Equal(expectedFunction.ReturnType, actualFunction.ReturnType);
+            Assert.Equal(
+                expectedFunction.ParameterTypes.ToArray(),
+                actualFunction.ParameterTypes.ToArray());
+            Assert.Equal(
+                expectedFunction.ParameterNames.ToArray(),
+                actualFunction.ParameterNames.ToArray());
+            Assert.Equal(
+                expectedFunction.LocalTypes.ToArray(),
+                actualFunction.LocalTypes.ToArray());
+            Assert.Equal(
+                expectedFunction.LocalNames.ToArray(),
+                actualFunction.LocalNames.ToArray());
+            Assert.Equal(
+                expectedFunction.Instructions.ToArray(),
+                actualFunction.Instructions.ToArray());
+        }
+
+        if (expected.DebugInfo is null)
+        {
+            Assert.Null(actual.DebugInfo);
+            return;
+        }
+
+        Assert.NotNull(actual.DebugInfo);
+        Assert.Equal(
+            expected.DebugInfo.Files.ToArray(),
+            actual.DebugInfo!.Files.ToArray());
+        Assert.Equal(
+            expected.DebugInfo.FunctionSpans.Count,
+            actual.DebugInfo.FunctionSpans.Count);
+
+        for (int index = 0;
+             index < expected.DebugInfo.FunctionSpans.Count;
+             index++)
+        {
+            Assert.Equal(
+                expected.DebugInfo.FunctionSpans[index].ToArray(),
+                actual.DebugInfo.FunctionSpans[index].ToArray());
+        }
+    }
+}

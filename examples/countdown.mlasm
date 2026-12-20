@@ -1,0 +1,27 @@
+; 用局部变量、条件跳转和内置函数打印 3、2、1。
+.precision 50
+.entry main
+
+.const c0: int = 3
+.const c1: int = 1
+.const c2: int = 0
+
+.func main() -> void
+    .local n: int
+    push c0
+    store_local n
+L0:
+    load_local n
+    call_builtin print_int, 1
+    load_local n
+    push c1
+    sub
+    store_local n
+    load_local n
+    push c2
+    gt
+    jump_if_false L1
+    jump L0
+L1:
+    return_void
+.endfunc

@@ -1,0 +1,95 @@
+namespace MiniLang.Core.Bytecode;
+
+/// <summary>
+/// 字节码操作码。
+/// 数值与 .mlbc 文件中的操作码字节保持一致。
+/// </summary>
+public enum OpCode : byte
+{
+    /// <summary>压入常量；操作数：常量索引。</summary>
+    Push = 0x00,
+
+    /// <summary>丢弃栈顶。</summary>
+    Pop = 0x01,
+
+    /// <summary>复制栈顶。</summary>
+    Dup = 0x02,
+
+    /// <summary>压入局部变量；操作数：槽索引。</summary>
+    LoadLocal = 0x03,
+
+    /// <summary>弹出并存入局部变量；操作数：槽索引。</summary>
+    StoreLocal = 0x04,
+
+    /// <summary>压入全局变量；操作数：全局槽索引。</summary>
+    LoadGlobal = 0x05,
+
+    /// <summary>弹出并存入全局变量；操作数：全局槽索引。</summary>
+    StoreGlobal = 0x06,
+
+    /// <summary>标记全局变量已初始化；操作数：全局槽索引。</summary>
+    InitGlobal = 0x07,
+
+    /// <summary>整数或实数加法。</summary>
+    Add = 0x08,
+
+    /// <summary>整数或实数减法。</summary>
+    Sub = 0x09,
+
+    /// <summary>整数或实数乘法。</summary>
+    Mul = 0x0A,
+
+    /// <summary>整数或实数除法。</summary>
+    Div = 0x0B,
+
+    /// <summary>整数取模。</summary>
+    Mod = 0x0C,
+
+    /// <summary>数值取相反数。</summary>
+    Neg = 0x0D,
+
+    /// <summary>乘方；底数为 int 或 real，指数为 int。</summary>
+    Pow = 0x0E,
+
+    /// <summary>相等比较。</summary>
+    Eq = 0x0F,
+
+    /// <summary>不等比较。</summary>
+    Ne = 0x10,
+
+    /// <summary>小于比较。</summary>
+    Lt = 0x11,
+
+    /// <summary>小于等于比较。</summary>
+    Le = 0x12,
+
+    /// <summary>大于比较。</summary>
+    Gt = 0x13,
+
+    /// <summary>大于等于比较。</summary>
+    Ge = 0x14,
+
+    /// <summary>布尔非。</summary>
+    Not = 0x15,
+
+    /// <summary>整数转换为实数。</summary>
+    IntToReal = 0x16,
+
+    /// <summary>无条件跳转；操作数：目标指令索引。</summary>
+    Jump = 0x17,
+
+    /// <summary>栈顶为 false 时跳转；操作数：目标指令索引。</summary>
+    JumpIfFalse = 0x18,
+
+    /// <summary>调用用户函数；操作数：函数索引、实参数量。</summary>
+    Call = 0x19,
+
+    /// <summary>调用内置函数；操作数：内置函数 ID、实参数量。</summary>
+    CallBuiltin = 0x1A,
+
+    /// <summary>从有返回值的函数返回。</summary>
+    Return = 0x1B,
+
+    /// <summary>从 void 函数返回。</summary>
+    ReturnVoid = 0x1C
+}

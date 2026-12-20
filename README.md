@@ -1,0 +1,151 @@
+# MiniLang v2
+
+MiniLang 是一个用于教学的 C# / .NET 10 编程语言与工具链项目，包含任意精度
+数值库、源语言编译器、栈式虚拟机、`.mlasm` 汇编器/反汇编器和完整命令行
+工具。
+
+```text
+源码（.ml）
+  │
+  ▼
+MiniLang.Compiler（词法、语法、类型检查、代码生成）
+  │
+  ▼
+BytecodeModule（共享字节码模型）
+  ├──────────────► MiniLang.Vm（栈式虚拟机）──► 程序输出
+  │
+  └──► BytecodeSerializer（.mlbc）◄──► 文本工具
+                                         .mlasm ──Assembler──► .mlbc
+                                         .mlbc  ──Disassembler──► .mlasm
+
+MiniLang.Cli 把编译器、虚拟机、汇编器、反汇编器和文件 I/O 组合为
+minilang 命令行工具。
+```
+
+## 功能概览
+
+- **MiniLang.Numerics**：任意精度十进制实数（`real`）数值库，使用可配置
+  有效数字精度和十进制舍入，支持 NaN、正负无穷大、开方和乘方。
+- **MiniLang.Compiler**：将 `.ml` 源语言编译为字节码，支持函数、递归、
+  类型推导、全局/局部作用域、控制流、短路逻辑、内置函数和调试信息。
+- **MiniLang.Vm**：执行字节码，支持显式调用帧、运行时类型/栈检查、
+  全局/局部初始化检查、逐指令跟踪和最大执行步数。
+- **MiniLang.Core**：共享类型、值、字节码模块、常量池、模块校验、
+  `.mlbc` 序列化和内置函数目录。
+- **MiniLang.Assembler / Disassembler**：`.mlasm` 两遍汇编和规范文本
+  反汇编；支持标签、调试位置、符号解析以及 `.mlbc` 往返。
+- **MiniLang.Cli**：`run`、`check`、`compile`、`exec`、`asm`、`disasm`、
+  `help`。
+
+## 快速开始
+
+需要 .NET 10 SDK。
+
+```powershell
+dotnet build MiniLang.slnx
+dotnet test MiniLang.slnx
+```
+
+运行示例：
+
+```powershell
+dotnet run --project src/MiniLang.Cli -- run examples/hello.ml
+dotnet run --project src/MiniLang.Cli -- run examples/fib.ml
+dotnet run --project src/MiniLang.Cli -- compile examples/numbers.ml -o numbers.mlbc
+dotnet run --project src/MiniLang.Cli -- exec numbers.mlbc
+dotnet run --project src/MiniLang.Cli -- disasm numbers.mlbc
+```
+
+也可以直接执行构建输出（Windows 下为
+`src/MiniLang.Cli/bin/Debug/net10.0/minilang.exe`）。
+
+`.mlasm` 示例：
+
+```powershell
+dotnet run --project src/MiniLang.Cli -- asm examples/countdown.mlasm -o countdown.mlbc
+dotnet run --project src/MiniLang.Cli -- exec countdown.mlbc
+```
+
+## 工程结构
+
+```text
+MiniLang.slnx
+Directory.Build.props
+src/
+  MiniLang.Numerics/       任意精度十进制浮点数（real）数值库
+  MiniLang.Core/           类型、值、字节码模块、常量池、序列化、校验、内置函数目录
+  MiniLang.Compiler/       源语言前端编译器
+  MiniLang.Vm/             栈式虚拟机
+  MiniLang.Assembler/      .mlasm 汇编器
+  MiniLang.Disassembler/   .mlbc 反汇编器
+  MiniLang.Cli/            命令行工具（应用名 minilang）
+tests/
+  MiniLang.Tests/          xUnit 单元测试与端到端测试
+docs/
+  规范文档
+examples/
+  可执行示例
+```
+
+依赖方向：
+
+```text
+Compiler      ─┬─► Core ─► Numerics
+Vm            ─┤
+Assembler     ─┤
+Disassembler  ─┘
+
+Cli ─► Compiler + Vm + Assembler + Disassembler + Core + Numerics
+```
+
+`Compiler`、`Vm`、`Assembler` 和 `Disassembler` 都直接引用 `Core` 和
+`Numerics`；`Cli` 直接引用全部六个源项目。`Compiler` 和 `Vm` 之间不能
+相互引用；两者通过 `Core` 共享字节码模型。
+
+## 命令行
+
+```text
+minilang run <script.ml> [--trace] [--precision N] [--max-steps N]
+minilang check <script.ml> [--precision N]
+minilang compile <script.ml> -o <out.mlbc> [--precision N]
+minilang exec <out.mlbc> [--trace] [--max-steps N]
+minilang asm <file.mlasm> -o <out.mlbc>
+minilang disasm <file.mlbc> [-o <out.mlasm>]
+minilang help
+```
+
+程序输出写入标准输出，跟踪和诊断写入标准错误。`disasm` 未指定 `-o` 时
+写到标准输出。退出码：`0` 成功，`1` 语言/汇编/字节码/运行时错误，`2`
+用法或文件 I/O 错误。详细说明见 [docs/cli.md](docs/cli.md)。
+
+## 文档
+
+- [docs/language.md](docs/language.md)：源语言规范；
+- [docs/bytecode.md](docs/bytecode.md)：`.mlbc` 格式、操作码和内置函数 ID；
+- [docs/assembly.md](docs/assembly.md)：`.mlasm` 格式与规范输出；
+- [docs/cli.md](docs/cli.md)：命令行、跟踪和退出码；
+- [examples/README.md](examples/README.md)：示例清单与预期输出。
+
+## 测试
+
+测试项目包含数值库、字节码序列化、编译器、VM、CLI、汇编/反汇编和示例
+端到端测试。端到端测试覆盖：
+
+- `.ml` 示例编译为 `.mlbc` 后由 VM 执行；
+- `Compiler → .mlbc → Disassembler → Assembler → VM` 往返；
+- 往返前后的模块字节、程序输出和运行时错误位置一致；
+- `.mlasm` 的规范文本往返、BOM、注释、调试位置和错误定位。
+
+## 当前状态
+
+- [x] 阶段 0：多项目解决方案骨架、`Directory.Build.props`、xUnit 测试项目、依赖方向。
+- [x] 阶段 1：`MiniLang.Numerics` 任意精度十进制浮点实现。
+- [x] 阶段 2：`MiniLang.Core` 契约、字节码模块、序列化与校验。
+- [x] 阶段 3：`MiniLang.Compiler` 前端实现。
+- [x] 阶段 4：`MiniLang.Vm` 后端实现。
+- [x] 阶段 5：`MiniLang.Cli` 与脚本文件流程。
+- [x] 阶段 6：`MiniLang.Assembler` 与 `MiniLang.Disassembler`。
+- [x] 阶段 7：测试、示例、文档与清理。
+
+当前已定稿范围不包含数组、结构体、类、闭包、模块/导入系统、异常处理、
+泛型、用户定义运算符，以及 `eval`/交互式 REPL；后两者属于后续可选扩展。

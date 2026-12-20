@@ -1,0 +1,1335 @@
+using System.Globalization;
+using System.IO;
+using MiniLang.Core;
+using MiniLang.Core.Builtins;
+using MiniLang.Core.Bytecode;
+using MiniLang.Numerics;
+
+namespace MiniLang.Assembler;
+
+/// <summary>
+/// .mlasm 汇编器的第一遍解析和第二遍符号解析/编码。
+///
+/// 第一遍读取全部行，建立常量、全局、函数、标签和局部变量表；
+/// 第二遍把符号引用解析为索引并构造 BytecodeModule。
+/// </summary>
+internal sealed partial class AssemblyParser
+{
+    private readonly string _filePath;
+    private readonly List<AssemblySourceLine> _lines;
+    private readonly List<AssemblyFileEntry> _fileEntries = new();
+    private readonly List<string> _files = new();
+    private readonly List<AssemblyConstant> _constants = new();
+    private readonly Dictionary<string, int> _constantIndexes =
+        new(StringComparer.Ordinal);
+    private readonly List<AssemblyGlobal> _globals = new();
+    private readonly Dictionary<string, int> _globalIndexes =
+        new(StringComparer.Ordinal);
+    private readonly List<AssemblyFunction> _functions = new();
+    private readonly Dictionary<string, int> _functionIndexes =
+        new(StringComparer.Ordinal);
+
+    private int _precision = RealContext.DefaultPrecision;
+    private bool _hasPrecision;
+    private bool _hasEntry;
+    private string _entryName = string.Empty;
+    private int _entryLine = 1;
+    private int _entryColumn = 1;
+    private bool _headerFinalized;
+    private bool _functionsStarted;
+    private bool _inFunction;
+    private AssemblyFunction? _currentFunction;
+
+    public AssemblyParser(string source, string filePath)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(filePath);
+
+        _filePath = filePath;
+
+        if (source.Length > 0 && source[0] == '\uFEFF')
+        {
+            source = source.Substring(1);
+        }
+
+        var lines = new List<AssemblySourceLine>();
+
+        using (var reader = new StringReader(source))
+        {
+            string? text;
+            int lineNumber = 0;
+
+            while ((text = reader.ReadLine()) is not null)
+            {
+                lineNumber++;
+                IReadOnlyList<AssemblyToken> tokens =
+                    AssemblyLineTokenizer.Tokenize(
+                        text,
+                        _filePath,
+                        lineNumber);
+                lines.Add(new AssemblySourceLine(lineNumber, tokens));
+            }
+        }
+
+        _lines = lines;
+    }
+
+    public BytecodeModule Parse()
+    {
+        foreach (AssemblySourceLine line in _lines)
+        {
+            if (line.Tokens.Count == 1)
+            {
+                continue;
+            }
+
+            if (_inFunction)
+            {
+                ParseFunctionLine(line);
+            }
+            else
+            {
+                ParseTopLevelLine(line);
+            }
+        }
+
+        int eofLine = _lines.Count + 1;
+
+        if (_inFunction)
+        {
+            throw Error(
+                eofLine,
+                1,
+                "函数缺少 .endfunc。");
+        }
+
+        FinalizeHeader(eofLine, 1);
+        int entryFunctionId = ResolveEntryFunction();
+        return BuildModule(entryFunctionId);
+    }
+
+    private void ParseTopLevelLine(AssemblySourceLine line)
+    {
+        IReadOnlyList<AssemblyToken> tokens = line.Tokens;
+        AssemblyToken first = tokens[0];
+
+        if (first.Kind == AssemblyTokenKind.Directive)
+        {
+            switch (first.Text)
+            {
+                case ".precision":
+                    ParsePrecision(line);
+                    return;
+
+                case ".entry":
+                    ParseEntry(line);
+                    return;
+
+                case ".file":
+                    ParseFile(line);
+                    return;
+
+                case ".const":
+                    EnsureHeaderReady(line, allowAfterFunctions: false);
+                    ParseConstant(line);
+                    return;
+
+                case ".global":
+                    EnsureHeaderReady(line, allowAfterFunctions: false);
+                    ParseGlobal(line);
+                    return;
+
+                case ".func":
+                    EnsureHeaderReady(line, allowAfterFunctions: true);
+                    ParseFunctionHeader(line);
+                    return;
+
+                case ".local":
+                case ".loc":
+                    throw Error(
+                        line.LineNumber,
+                        first.Column,
+                        first.Text + " 只能出现在函数内。");
+
+                case ".endfunc":
+                    throw Error(
+                        line.LineNumber,
+                        first.Column,
+                        ".endfunc 没有对应的 .func。");
+
+                default:
+                    throw Error(
+                        line.LineNumber,
+                        first.Column,
+                        "未知的伪指令 '" + first.Text + "'。");
+            }
+        }
+
+        if (first.Kind == AssemblyTokenKind.Identifier)
+        {
+            throw Error(
+                line.LineNumber,
+                first.Column,
+                "指令和标签只能出现在函数内。");
+        }
+
+        throw Error(
+            line.LineNumber,
+            first.Column,
+            "此处需要伪指令、标签或指令。");
+    }
+
+    private void EnsureHeaderReady(
+        AssemblySourceLine line,
+        bool allowAfterFunctions)
+    {
+        AssemblyToken first = line.Tokens[0];
+
+        if (_functionsStarted && !allowAfterFunctions)
+        {
+            throw Error(
+                line.LineNumber,
+                first.Column,
+                first.Text + " 必须位于第一个 .func 之前。");
+        }
+
+        FinalizeHeader(line.LineNumber, first.Column);
+    }
+
+    private void ParsePrecision(AssemblySourceLine line)
+    {
+        IReadOnlyList<AssemblyToken> tokens = line.Tokens;
+        AssemblyToken directive = tokens[0];
+
+        if (_hasPrecision)
+        {
+            throw Error(
+                line.LineNumber,
+                directive.Column,
+                "重复的 .precision。");
+        }
+
+        if (_hasEntry || _headerFinalized)
+        {
+            throw Error(
+                line.LineNumber,
+                directive.Column,
+                ".precision 必须位于 .entry 之前。");
+        }
+
+        int index = 1;
+        AssemblyToken valueToken = Expect(
+            tokens,
+            ref index,
+            AssemblyTokenKind.Number,
+            line.LineNumber,
+            ".precision 需要一个正整数。");
+        int precision = ParsePositiveInt(
+            valueToken,
+            line.LineNumber,
+            ".precision 需要一个正整数。");
+        EnsureEndOfLine(tokens, index, line.LineNumber);
+
+        _precision = precision;
+        _hasPrecision = true;
+    }
+
+    private void ParseEntry(AssemblySourceLine line)
+    {
+        IReadOnlyList<AssemblyToken> tokens = line.Tokens;
+        AssemblyToken directive = tokens[0];
+
+        if (_hasEntry)
+        {
+            throw Error(
+                line.LineNumber,
+                directive.Column,
+                "重复的 .entry。");
+        }
+
+        if (_headerFinalized)
+        {
+            throw Error(
+                line.LineNumber,
+                directive.Column,
+                ".entry 必须位于 .const/.global/.func 之前。");
+        }
+
+        int index = 1;
+        AssemblyToken nameToken = Expect(
+            tokens,
+            ref index,
+            AssemblyTokenKind.Identifier,
+            line.LineNumber,
+            ".entry 需要函数名。");
+        EnsureEndOfLine(tokens, index, line.LineNumber);
+
+        _hasEntry = true;
+        _entryName = nameToken.Text;
+        _entryLine = line.LineNumber;
+        _entryColumn = nameToken.Column;
+    }
+
+    private void ParseFile(AssemblySourceLine line)
+    {
+        IReadOnlyList<AssemblyToken> tokens = line.Tokens;
+        AssemblyToken directive = tokens[0];
+
+        if (!_hasEntry)
+        {
+            throw Error(
+                line.LineNumber,
+                directive.Column,
+                ".file 必须位于 .entry 之后。");
+        }
+
+        if (_headerFinalized)
+        {
+            throw Error(
+                line.LineNumber,
+                directive.Column,
+                ".file 必须位于 .const/.global/.func 之前。");
+        }
+
+        int index = 1;
+        AssemblyToken idToken = Expect(
+            tokens,
+            ref index,
+            AssemblyTokenKind.Number,
+            line.LineNumber,
+            ".file 需要文件 ID。");
+        int fileId = ParseNonNegativeInt(
+            idToken,
+            line.LineNumber,
+            ".file 的文件 ID 必须是非负整数。");
+        AssemblyToken pathToken = Expect(
+            tokens,
+            ref index,
+            AssemblyTokenKind.String,
+            line.LineNumber,
+            ".file 需要双引号包围的文件路径。");
+        EnsureEndOfLine(tokens, index, line.LineNumber);
+
+        _fileEntries.Add(new AssemblyFileEntry(
+            fileId,
+            pathToken.StringValue ?? string.Empty,
+            line.LineNumber,
+            directive.Column));
+    }
+
+    private void FinalizeHeader(int line, int column)
+    {
+        if (_headerFinalized)
+        {
+            return;
+        }
+
+        if (!_hasEntry)
+        {
+            throw Error(
+                line,
+                column,
+                "缺少必需的 .entry 指令。");
+        }
+
+        int fileCount = _fileEntries.Count;
+        var paths = new string[fileCount];
+        var used = new bool[fileCount];
+
+        foreach (AssemblyFileEntry entry in _fileEntries)
+        {
+            if (entry.Id < 0 || entry.Id >= fileCount)
+            {
+                throw Error(
+                    entry.Line,
+                    entry.Column,
+                    "调试文件 ID 必须连续地位于 0.." +
+                    (fileCount - 1) + "。");
+            }
+
+            if (used[entry.Id])
+            {
+                throw Error(
+                    entry.Line,
+                    entry.Column,
+                    "调试文件 ID " + entry.Id + " 重复。");
+            }
+
+            used[entry.Id] = true;
+            paths[entry.Id] = entry.Path;
+        }
+
+        _files.Clear();
+        _files.AddRange(paths);
+        _headerFinalized = true;
+    }
+
+    private void ParseFunctionLine(AssemblySourceLine line)
+    {
+        AssemblyFunction function = _currentFunction!;
+        IReadOnlyList<AssemblyToken> tokens = line.Tokens;
+        AssemblyToken first = tokens[0];
+
+        if (first.Kind == AssemblyTokenKind.Directive)
+        {
+            switch (first.Text)
+            {
+                case ".local":
+                    ParseLocal(line, function);
+                    return;
+
+                case ".loc":
+                    ParseLocation(line, function);
+                    return;
+
+                case ".endfunc":
+                    ParseEndFunction(line, function);
+                    return;
+
+                case ".func":
+                    throw Error(
+                        line.LineNumber,
+                        first.Column,
+                        "函数不能嵌套。");
+
+                case ".precision":
+                case ".entry":
+                case ".file":
+                case ".const":
+                case ".global":
+                    throw Error(
+                        line.LineNumber,
+                        first.Column,
+                        first.Text + " 只能出现在函数外。");
+
+                default:
+                    throw Error(
+                        line.LineNumber,
+                        first.Column,
+                        "未知的伪指令 '" + first.Text + "'。");
+            }
+        }
+
+        if (first.Kind == AssemblyTokenKind.Identifier)
+        {
+            if (TokenAt(tokens, 1).Kind == AssemblyTokenKind.Colon)
+            {
+                ParseLabel(line, function);
+                return;
+            }
+
+            ParseInstruction(line, function);
+            return;
+        }
+
+        throw Error(
+            line.LineNumber,
+            first.Column,
+            "此处需要标签或指令。");
+    }
+
+    private void ParseFunctionHeader(AssemblySourceLine line)
+    {
+        IReadOnlyList<AssemblyToken> tokens = line.Tokens;
+        int lineNumber = line.LineNumber;
+        int index = 1;
+        AssemblyToken nameToken = Expect(
+            tokens,
+            ref index,
+            AssemblyTokenKind.Identifier,
+            lineNumber,
+            ".func 需要函数名。");
+
+        if (_functionIndexes.ContainsKey(nameToken.Text))
+        {
+            throw Error(
+                lineNumber,
+                nameToken.Column,
+                "函数名 '" + nameToken.Text + "' 重复。");
+        }
+
+        Expect(
+            tokens,
+            ref index,
+            AssemblyTokenKind.LeftParen,
+            lineNumber,
+            ".func 函数名后需要 '('。");
+
+        var parameters = new List<AssemblyParameter>();
+        var parameterNames = new HashSet<string>(
+            StringComparer.Ordinal);
+
+        if (TokenAt(tokens, index).Kind ==
+            AssemblyTokenKind.RightParen)
+        {
+            index++;
+        }
+        else
+        {
+            while (true)
+            {
+                AssemblyToken parameterName = Expect(
+                    tokens,
+                    ref index,
+                    AssemblyTokenKind.Identifier,
+                    lineNumber,
+                    "参数需要名称。");
+
+                if (!parameterNames.Add(parameterName.Text))
+                {
+                    throw Error(
+                        lineNumber,
+                        parameterName.Column,
+                        "参数名 '" + parameterName.Text + "' 重复。");
+                }
+
+                Expect(
+                    tokens,
+                    ref index,
+                    AssemblyTokenKind.Colon,
+                    lineNumber,
+                    "参数名后需要 ':'。");
+                AssemblyToken parameterTypeToken = Expect(
+                    tokens,
+                    ref index,
+                    AssemblyTokenKind.Identifier,
+                    lineNumber,
+                    "参数需要类型。");
+                TypeRef parameterType = ParseType(
+                    parameterTypeToken,
+                    lineNumber,
+                    allowVoid: false,
+                    "参数");
+                parameters.Add(new AssemblyParameter(
+                    parameterName.Text,
+                    parameterType));
+
+                AssemblyTokenKind separator =
+                    TokenAt(tokens, index).Kind;
+
+                if (separator == AssemblyTokenKind.Comma)
+                {
+                    index++;
+                    continue;
+                }
+
+                if (separator == AssemblyTokenKind.RightParen)
+                {
+                    index++;
+                    break;
+                }
+
+                throw Error(
+                    lineNumber,
+                    TokenAt(tokens, index).Column,
+                    "参数之间需要 ','，或以 ')' 结束参数列表。");
+            }
+        }
+
+        Expect(
+            tokens,
+            ref index,
+            AssemblyTokenKind.Arrow,
+            lineNumber,
+            ".func 的参数列表后需要 '->'。");
+        AssemblyToken returnTypeToken = Expect(
+            tokens,
+            ref index,
+            AssemblyTokenKind.Identifier,
+            lineNumber,
+            "需要返回类型。");
+        TypeRef returnType = ParseType(
+            returnTypeToken,
+            lineNumber,
+            allowVoid: true,
+            "返回");
+        EnsureEndOfLine(tokens, index, lineNumber);
+
+        var function = new AssemblyFunction(
+            nameToken.Text,
+            lineNumber,
+            nameToken.Column,
+            returnType);
+
+        for (int parameterIndex = 0;
+             parameterIndex < parameters.Count;
+             parameterIndex++)
+        {
+            AssemblyParameter parameter = parameters[parameterIndex];
+            function.Parameters.Add(parameter);
+            function.SlotIndexes.Add(parameter.Name, parameterIndex);
+        }
+
+        int functionId = _functions.Count;
+        _functions.Add(function);
+        _functionIndexes.Add(function.Name, functionId);
+        _functionsStarted = true;
+        _inFunction = true;
+        _currentFunction = function;
+    }
+
+    private void ParseLocal(
+        AssemblySourceLine line,
+        AssemblyFunction function)
+    {
+        IReadOnlyList<AssemblyToken> tokens = line.Tokens;
+        int lineNumber = line.LineNumber;
+        AssemblyToken directive = tokens[0];
+
+        if (function.BodyStarted)
+        {
+            throw Error(
+                lineNumber,
+                directive.Column,
+                ".local 必须位于标签、.loc 和指令之前。");
+        }
+
+        int index = 1;
+        AssemblyToken nameToken = Expect(
+            tokens,
+            ref index,
+            AssemblyTokenKind.Identifier,
+            lineNumber,
+            ".local 需要局部变量名。");
+
+        if (function.SlotIndexes.ContainsKey(nameToken.Text))
+        {
+            throw Error(
+                lineNumber,
+                nameToken.Column,
+                "局部变量或参数名 '" + nameToken.Text +
+                "' 在函数内重复。");
+        }
+
+        Expect(
+            tokens,
+            ref index,
+            AssemblyTokenKind.Colon,
+            lineNumber,
+            "局部变量名后需要 ':'。");
+        AssemblyToken typeToken = Expect(
+            tokens,
+            ref index,
+            AssemblyTokenKind.Identifier,
+            lineNumber,
+            "局部变量需要类型。");
+        TypeRef type = ParseType(
+            typeToken,
+            lineNumber,
+            allowVoid: false,
+            "局部变量");
+        EnsureEndOfLine(tokens, index, lineNumber);
+
+        int slotIndex =
+            function.Parameters.Count + function.Locals.Count;
+        function.Locals.Add(new AssemblyLocal(
+            nameToken.Text,
+            type));
+        function.SlotIndexes.Add(nameToken.Text, slotIndex);
+    }
+
+    private void ParseLocation(
+        AssemblySourceLine line,
+        AssemblyFunction function)
+    {
+        IReadOnlyList<AssemblyToken> tokens = line.Tokens;
+        int lineNumber = line.LineNumber;
+        AssemblyToken directive = tokens[0];
+
+        if (_files.Count == 0)
+        {
+            throw Error(
+                lineNumber,
+                directive.Column,
+                ".loc 需要先用 .file 声明调试文件。");
+        }
+
+        if (function.PendingLocation is not null)
+        {
+            throw Error(
+                lineNumber,
+                directive.Column,
+                "下一条指令最多只能有一个 .loc。");
+        }
+
+        int index = 1;
+        AssemblyToken fileToken = Expect(
+            tokens,
+            ref index,
+            AssemblyTokenKind.Number,
+            lineNumber,
+            ".loc 需要四个整数操作数。");
+        int fileId = ParseNonNegativeInt(
+            fileToken,
+            lineNumber,
+            ".loc 的文件 ID 必须是非负整数。");
+
+        AssemblyToken sourceLineToken = Expect(
+            tokens,
+            ref index,
+            AssemblyTokenKind.Number,
+            lineNumber,
+            ".loc 需要四个整数操作数。");
+        int sourceLine = ParseNonNegativeInt(
+            sourceLineToken,
+            lineNumber,
+            ".loc 的行号必须是从 1 开始的整数。");
+
+        AssemblyToken sourceColumnToken = Expect(
+            tokens,
+            ref index,
+            AssemblyTokenKind.Number,
+            lineNumber,
+            ".loc 需要四个整数操作数。");
+        int sourceColumn = ParseNonNegativeInt(
+            sourceColumnToken,
+            lineNumber,
+            ".loc 的列号必须是从 1 开始的整数。");
+
+        AssemblyToken offsetToken = Expect(
+            tokens,
+            ref index,
+            AssemblyTokenKind.Number,
+            lineNumber,
+            ".loc 需要四个整数操作数。");
+        int offset = ParseNonNegativeInt(
+            offsetToken,
+            lineNumber,
+            ".loc 的偏移量必须是非负整数。");
+        EnsureEndOfLine(tokens, index, lineNumber);
+
+        if (fileId >= _files.Count)
+        {
+            throw Error(
+                lineNumber,
+                fileToken.Column,
+                "文件 ID " + fileId + " 超出 .file 文件表范围。");
+        }
+
+        if (sourceLine == 0)
+        {
+            throw Error(
+                lineNumber,
+                sourceLineToken.Column,
+                ".loc 的行号必须从 1 开始。");
+        }
+
+        if (sourceColumn == 0)
+        {
+            throw Error(
+                lineNumber,
+                sourceColumnToken.Column,
+                ".loc 的列号必须从 1 开始。");
+        }
+
+        function.PendingLocation = new AssemblyPendingLocation(
+            fileId,
+            sourceLine,
+            sourceColumn,
+            offset,
+            lineNumber,
+            directive.Column);
+        function.BodyStarted = true;
+    }
+
+    private void ParseLabel(
+        AssemblySourceLine line,
+        AssemblyFunction function)
+    {
+        IReadOnlyList<AssemblyToken> tokens = line.Tokens;
+        int lineNumber = line.LineNumber;
+        AssemblyToken nameToken = tokens[0];
+        int index = 1;
+
+        Expect(
+            tokens,
+            ref index,
+            AssemblyTokenKind.Colon,
+            lineNumber,
+            "标签名后需要 ':'。");
+        EnsureEndOfLine(tokens, index, lineNumber);
+
+        if (function.Labels.ContainsKey(nameToken.Text))
+        {
+            throw Error(
+                lineNumber,
+                nameToken.Column,
+                "标签 '" + nameToken.Text + "' 重复。");
+        }
+
+        function.Labels.Add(
+            nameToken.Text,
+            new AssemblyLabel(
+                function.Instructions.Count,
+                lineNumber,
+                nameToken.Column));
+        function.BodyStarted = true;
+    }
+
+    private void ParseInstruction(
+        AssemblySourceLine line,
+        AssemblyFunction function)
+    {
+        IReadOnlyList<AssemblyToken> tokens = line.Tokens;
+        int lineNumber = line.LineNumber;
+        AssemblyToken mnemonicToken = tokens[0];
+
+        if (!OpCodeInfo.TryParseMnemonic(
+                mnemonicToken.Text,
+                out OpCode code))
+        {
+            throw Error(
+                lineNumber,
+                mnemonicToken.Column,
+                "未知的指令 '" + mnemonicToken.Text + "'。");
+        }
+
+        OpCodeDefinition definition =
+            OpCodeInfo.GetDefinition(code);
+        AssemblyInstruction instruction;
+
+        if (definition.OperandCount == 0)
+        {
+            EnsureEndOfLine(tokens, 1, lineNumber);
+            instruction = new AssemblyInstruction(
+                code,
+                lineNumber);
+        }
+        else if (definition.OperandCount == 1)
+        {
+            int index = 1;
+            AssemblyToken symbolToken = Expect(
+                tokens,
+                ref index,
+                AssemblyTokenKind.Identifier,
+                lineNumber,
+                "该指令需要一个标识符操作数。");
+            EnsureEndOfLine(tokens, index, lineNumber);
+            instruction = new AssemblyInstruction(
+                code,
+                lineNumber,
+                symbolToken.Text,
+                symbolToken.Column);
+        }
+        else
+        {
+            int index = 1;
+            AssemblyToken symbolToken = Expect(
+                tokens,
+                ref index,
+                AssemblyTokenKind.Identifier,
+                lineNumber,
+                "该指令的第一个操作数需要符号名。");
+            Expect(
+                tokens,
+                ref index,
+                AssemblyTokenKind.Comma,
+                lineNumber,
+                "该指令的两个操作数需要用 ',' 分隔。");
+            AssemblyToken argumentToken = Expect(
+                tokens,
+                ref index,
+                AssemblyTokenKind.Number,
+                lineNumber,
+                "调用参数数量必须是非负整数。");
+            int argumentCount = ParseNonNegativeInt(
+                argumentToken,
+                lineNumber,
+                "调用参数数量必须是非负整数。");
+            EnsureEndOfLine(tokens, index, lineNumber);
+            instruction = new AssemblyInstruction(
+                code,
+                lineNumber,
+                symbolToken.Text,
+                symbolToken.Column,
+                argumentCount,
+                argumentToken.Column);
+        }
+
+        int instructionIndex = function.Instructions.Count;
+        AssemblyPendingLocation? pending =
+            function.PendingLocation;
+
+        if (pending is not null)
+        {
+            function.DebugSpans.Add(new DebugSpan(
+                instructionIndex,
+                pending.FileId,
+                pending.Line,
+                pending.Column,
+                pending.Offset));
+            function.PendingLocation = null;
+        }
+
+        function.Instructions.Add(instruction);
+        function.BodyStarted = true;
+    }
+
+    private void ParseEndFunction(
+        AssemblySourceLine line,
+        AssemblyFunction function)
+    {
+        IReadOnlyList<AssemblyToken> tokens = line.Tokens;
+        int lineNumber = line.LineNumber;
+        int index = 1;
+        EnsureEndOfLine(tokens, index, lineNumber);
+
+        if (function.PendingLocation is not null)
+        {
+            AssemblyPendingLocation pending =
+                function.PendingLocation;
+            throw Error(
+                pending.SourceLine,
+                pending.SourceColumn,
+                ".loc 后没有指令。");
+        }
+
+        foreach (AssemblyLabel label in function.Labels.Values)
+        {
+            if (label.InstructionIndex >=
+                function.Instructions.Count)
+            {
+                throw Error(
+                    label.Line,
+                    label.Column,
+                    "标签后必须有指令。");
+            }
+        }
+
+        if (function.Instructions.Count == 0)
+        {
+            throw Error(
+                function.Line,
+                function.Column,
+                "函数至少需要一条指令。");
+        }
+
+        _inFunction = false;
+        _currentFunction = null;
+    }
+
+    private int ResolveEntryFunction()
+    {
+        if (!_hasEntry)
+        {
+            throw Error(1, 1, "缺少 .entry 指令。");
+        }
+
+        if (!_functionIndexes.TryGetValue(
+                _entryName,
+                out int functionId))
+        {
+            throw Error(
+                _entryLine,
+                _entryColumn,
+                "入口函数 '" + _entryName + "' 未定义。");
+        }
+
+        AssemblyFunction function = _functions[functionId];
+
+        if (function.Parameters.Count != 0)
+        {
+            throw Error(
+                _entryLine,
+                _entryColumn,
+                "入口函数必须没有参数。");
+        }
+
+        if (function.ReturnType != TypeRef.Void)
+        {
+            throw Error(
+                _entryLine,
+                _entryColumn,
+                "入口函数必须返回 void。");
+        }
+
+        return functionId;
+    }
+
+    private BytecodeModule BuildModule(int entryFunctionId)
+    {
+        var constants = new Value[_constants.Count];
+
+        for (int index = 0; index < _constants.Count; index++)
+        {
+            constants[index] = _constants[index].Value;
+        }
+
+        var globals = new GlobalInfo[_globals.Count];
+
+        for (int index = 0; index < _globals.Count; index++)
+        {
+            AssemblyGlobal global = _globals[index];
+            globals[index] = new GlobalInfo(
+                global.Name,
+                global.Type);
+        }
+
+        bool hasDebugInfo = _files.Count > 0;
+        var functions = new FunctionInfo[_functions.Count];
+        var functionSpans =
+            new List<IReadOnlyList<DebugSpan>>(_functions.Count);
+
+        for (int index = 0; index < _functions.Count; index++)
+        {
+            AssemblyFunction function = _functions[index];
+            Instruction[] instructions =
+                ResolveInstructions(function);
+            functions[index] = new FunctionInfo(
+                function.Name,
+                function.ReturnType,
+                function.Parameters
+                    .Select(parameter => parameter.Type)
+                    .ToArray(),
+                function.Parameters
+                    .Select(parameter => parameter.Name)
+                    .ToArray(),
+                function.Locals
+                    .Select(local => local.Type)
+                    .ToArray(),
+                function.Locals
+                    .Select(local => local.Name)
+                    .ToArray(),
+                instructions);
+
+            if (hasDebugInfo)
+            {
+                functionSpans.Add(function.DebugSpans.ToArray());
+            }
+        }
+
+        DebugInfo? debugInfo = hasDebugInfo
+            ? new DebugInfo(_files.ToArray(), functionSpans)
+            : null;
+
+        var module = new BytecodeModule(
+            _precision,
+            entryFunctionId,
+            constants,
+            globals,
+            functions,
+            debugInfo);
+
+        ModuleValidator.Validate(module);
+        return module;
+    }
+
+    private Instruction[] ResolveInstructions(
+        AssemblyFunction function)
+    {
+        var resolved =
+            new Instruction[function.Instructions.Count];
+
+        for (int index = 0;
+             index < function.Instructions.Count;
+             index++)
+        {
+            resolved[index] = ResolveInstruction(
+                function,
+                function.Instructions[index]);
+        }
+
+        return resolved;
+    }
+
+    private Instruction ResolveInstruction(
+        AssemblyFunction function,
+        AssemblyInstruction instruction)
+    {
+        switch (instruction.Code)
+        {
+            case OpCode.Push:
+                return new Instruction(
+                    instruction.Code,
+                    ResolveConstant(instruction));
+
+            case OpCode.LoadLocal:
+            case OpCode.StoreLocal:
+                return new Instruction(
+                    instruction.Code,
+                    ResolveLocal(function, instruction));
+
+            case OpCode.LoadGlobal:
+            case OpCode.StoreGlobal:
+            case OpCode.InitGlobal:
+                return new Instruction(
+                    instruction.Code,
+                    ResolveGlobal(instruction));
+
+            case OpCode.Jump:
+            case OpCode.JumpIfFalse:
+                return new Instruction(
+                    instruction.Code,
+                    ResolveLabel(function, instruction));
+
+            case OpCode.Call:
+            {
+                int functionId = ResolveFunction(instruction);
+                AssemblyFunction target = _functions[functionId];
+                CheckArgumentCount(
+                    instruction,
+                    target.Parameters.Count,
+                    "函数 '" + instruction.SymbolName + "'");
+                return new Instruction(
+                    instruction.Code,
+                    functionId,
+                    instruction.ArgumentCount);
+            }
+
+            case OpCode.CallBuiltin:
+            {
+                int builtinId = ResolveBuiltin(instruction);
+                BuiltinDescriptor descriptor =
+                    BuiltinCatalog.GetById((BuiltinId)builtinId);
+                CheckArgumentCount(
+                    instruction,
+                    descriptor.Arity,
+                    "内置函数 '" + descriptor.Symbol + "'");
+                return new Instruction(
+                    instruction.Code,
+                    builtinId,
+                    instruction.ArgumentCount);
+            }
+
+            default:
+                return new Instruction(instruction.Code);
+        }
+    }
+
+    private int ResolveConstant(AssemblyInstruction instruction)
+    {
+        string name = instruction.SymbolName!;
+
+        if (!_constantIndexes.TryGetValue(name, out int index))
+        {
+            throw Error(
+                instruction.Line,
+                instruction.SymbolColumn,
+                "未定义的常量 '" + name + "'。");
+        }
+
+        return index;
+    }
+
+    private int ResolveLocal(
+        AssemblyFunction function,
+        AssemblyInstruction instruction)
+    {
+        string name = instruction.SymbolName!;
+
+        if (!function.SlotIndexes.TryGetValue(name, out int index))
+        {
+            throw Error(
+                instruction.Line,
+                instruction.SymbolColumn,
+                "未定义的局部变量或参数 '" + name + "'。");
+        }
+
+        return index;
+    }
+
+    private int ResolveGlobal(AssemblyInstruction instruction)
+    {
+        string name = instruction.SymbolName!;
+
+        if (!_globalIndexes.TryGetValue(name, out int index))
+        {
+            throw Error(
+                instruction.Line,
+                instruction.SymbolColumn,
+                "未定义的全局变量 '" + name + "'。");
+        }
+
+        return index;
+    }
+
+    private int ResolveLabel(
+        AssemblyFunction function,
+        AssemblyInstruction instruction)
+    {
+        string name = instruction.SymbolName!;
+
+        if (!function.Labels.TryGetValue(
+                name,
+                out AssemblyLabel? label))
+        {
+            throw Error(
+                instruction.Line,
+                instruction.SymbolColumn,
+                "未定义的标签 '" + name + "'。");
+        }
+
+        return label.InstructionIndex;
+    }
+
+    private int ResolveFunction(AssemblyInstruction instruction)
+    {
+        string name = instruction.SymbolName!;
+
+        if (!_functionIndexes.TryGetValue(name, out int index))
+        {
+            throw Error(
+                instruction.Line,
+                instruction.SymbolColumn,
+                "未定义的函数 '" + name + "'。");
+        }
+
+        return index;
+    }
+
+    private int ResolveBuiltin(AssemblyInstruction instruction)
+    {
+        string name = instruction.SymbolName!;
+
+        if (!BuiltinCatalog.TryGetBySymbol(
+                name,
+                out BuiltinDescriptor descriptor))
+        {
+            throw Error(
+                instruction.Line,
+                instruction.SymbolColumn,
+                "未知的内置函数符号 '" + name + "'。");
+        }
+
+        return (int)descriptor.Id;
+    }
+
+    private void CheckArgumentCount(
+        AssemblyInstruction instruction,
+        int expected,
+        string target)
+    {
+        if (instruction.ArgumentCount == expected)
+        {
+            return;
+        }
+
+        throw Error(
+            instruction.Line,
+            instruction.ArgumentCountColumn,
+            target + " 需要 " + expected +
+            " 个参数，但提供了 " +
+            instruction.ArgumentCount + " 个。");
+    }
+
+    private TypeRef ParseType(
+        AssemblyToken token,
+        int lineNumber,
+        bool allowVoid,
+        string context)
+    {
+        if (!TypeRefInfo.TryParseKeyword(
+                token.Text,
+                out TypeRef type))
+        {
+            throw Error(
+                lineNumber,
+                token.Column,
+                context + "类型无效：'" + token.Text + "'。");
+        }
+
+        if (!allowVoid && type == TypeRef.Void)
+        {
+            throw Error(
+                lineNumber,
+                token.Column,
+                context + "类型不能是 void。");
+        }
+
+        return type;
+    }
+
+    private AssemblyToken Expect(
+        IReadOnlyList<AssemblyToken> tokens,
+        ref int index,
+        AssemblyTokenKind kind,
+        int lineNumber,
+        string message)
+    {
+        AssemblyToken token = TokenAt(tokens, index);
+
+        if (token.Kind != kind)
+        {
+            throw Error(lineNumber, token.Column, message);
+        }
+
+        index++;
+        return token;
+    }
+
+    private void EnsureEndOfLine(
+        IReadOnlyList<AssemblyToken> tokens,
+        int index,
+        int lineNumber)
+    {
+        AssemblyToken token = TokenAt(tokens, index);
+
+        if (token.Kind != AssemblyTokenKind.EndOfLine)
+        {
+            throw Error(
+                lineNumber,
+                token.Column,
+                "该行末尾有多余内容。");
+        }
+    }
+
+    private static AssemblyToken TokenAt(
+        IReadOnlyList<AssemblyToken> tokens,
+        int index)
+    {
+        if (index >= 0 && index < tokens.Count)
+        {
+            return tokens[index];
+        }
+
+        return tokens[^1];
+    }
+
+    private int ParseNonNegativeInt(
+        AssemblyToken token,
+        int lineNumber,
+        string message)
+    {
+        if (!int.TryParse(
+                token.Text,
+                NumberStyles.None,
+                CultureInfo.InvariantCulture,
+                out int value) ||
+            value < 0)
+        {
+            throw Error(lineNumber, token.Column, message);
+        }
+
+        return value;
+    }
+
+    private int ParsePositiveInt(
+        AssemblyToken token,
+        int lineNumber,
+        string message)
+    {
+        int value = ParseNonNegativeInt(
+            token,
+            lineNumber,
+            message);
+
+        if (value == 0)
+        {
+            throw Error(lineNumber, token.Column, message);
+        }
+
+        return value;
+    }
+
+    private AssemblyException Error(
+        int line,
+        int column,
+        string message)
+    {
+        return new AssemblyException(
+            _filePath,
+            line,
+            column,
+            message);
+    }
+}

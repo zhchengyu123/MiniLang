@@ -1,0 +1,125 @@
+namespace MiniLang.Core.Bytecode;
+
+/// <summary>一条指令格式的定义。</summary>
+public readonly record struct OpCodeDefinition(
+    OpCode Code,
+    string Mnemonic,
+    int OperandCount);
+
+/// <summary>
+/// 操作码的文本助记符与操作数个数表。
+/// 操作数个数指模块中写在操作码之后的 u32 数量（0、1 或 2）。
+/// </summary>
+public static class OpCodeInfo
+{
+    private static readonly OpCodeDefinition[] Definitions =
+    [
+        new(OpCode.Push, "push", 1),
+        new(OpCode.Pop, "pop", 0),
+        new(OpCode.Dup, "dup", 0),
+        new(OpCode.LoadLocal, "load_local", 1),
+        new(OpCode.StoreLocal, "store_local", 1),
+        new(OpCode.LoadGlobal, "load_global", 1),
+        new(OpCode.StoreGlobal, "store_global", 1),
+        new(OpCode.InitGlobal, "init_global", 1),
+        new(OpCode.Add, "add", 0),
+        new(OpCode.Sub, "sub", 0),
+        new(OpCode.Mul, "mul", 0),
+        new(OpCode.Div, "div", 0),
+        new(OpCode.Mod, "mod", 0),
+        new(OpCode.Neg, "neg", 0),
+        new(OpCode.Pow, "pow", 0),
+        new(OpCode.Eq, "eq", 0),
+        new(OpCode.Ne, "ne", 0),
+        new(OpCode.Lt, "lt", 0),
+        new(OpCode.Le, "le", 0),
+        new(OpCode.Gt, "gt", 0),
+        new(OpCode.Ge, "ge", 0),
+        new(OpCode.Not, "not", 0),
+        new(OpCode.IntToReal, "i2r", 0),
+        new(OpCode.Jump, "jump", 1),
+        new(OpCode.JumpIfFalse, "jump_if_false", 1),
+        new(OpCode.Call, "call", 2),
+        new(OpCode.CallBuiltin, "call_builtin", 2),
+        new(OpCode.Return, "return", 0),
+        new(OpCode.ReturnVoid, "return_void", 0)
+    ];
+
+    private static readonly IReadOnlyList<OpCodeDefinition> DefinitionList =
+        Array.AsReadOnly(Definitions);
+
+    private static readonly Dictionary<OpCode, OpCodeDefinition> ByCode =
+        Definitions.ToDictionary(item => item.Code);
+
+    private static readonly Dictionary<string, OpCode> ByMnemonic =
+        Definitions.ToDictionary(
+            item => item.Mnemonic,
+            item => item.Code,
+            StringComparer.Ordinal);
+
+    /// <summary>所有操作码定义。</summary>
+    public static IReadOnlyList<OpCodeDefinition> All => DefinitionList;
+
+    /// <summary>判断枚举值是否为已定义操作码。</summary>
+    public static bool IsDefined(OpCode code)
+    {
+        return ByCode.ContainsKey(code);
+    }
+
+    /// <summary>取得指令格式；未知操作码抛出 ArgumentOutOfRangeException。</summary>
+    public static OpCodeDefinition GetDefinition(OpCode code)
+    {
+        if (ByCode.TryGetValue(code, out OpCodeDefinition definition))
+        {
+            return definition;
+        }
+
+        throw new ArgumentOutOfRangeException(
+            nameof(code),
+            code,
+            "未知操作码。");
+    }
+
+    /// <summary>尝试取得指令格式。</summary>
+    public static bool TryGetDefinition(
+        OpCode code,
+        out OpCodeDefinition definition)
+    {
+        if (ByCode.TryGetValue(code, out OpCodeDefinition found))
+        {
+            definition = found;
+            return true;
+        }
+
+        definition = default;
+        return false;
+    }
+
+    /// <summary>返回操作数 u32 的个数。</summary>
+    public static int OperandCount(OpCode code)
+    {
+        return GetDefinition(code).OperandCount;
+    }
+
+    /// <summary>返回小写汇编助记符。</summary>
+    public static string GetMnemonic(OpCode code)
+    {
+        return GetDefinition(code).Mnemonic;
+    }
+
+    /// <summary>按精确的小写助记符解析操作码。</summary>
+    public static bool TryParseMnemonic(
+        string? mnemonic,
+        out OpCode code)
+    {
+        if (mnemonic is not null &&
+            ByMnemonic.TryGetValue(mnemonic, out OpCode found))
+        {
+            code = found;
+            return true;
+        }
+
+        code = default;
+        return false;
+    }
+}

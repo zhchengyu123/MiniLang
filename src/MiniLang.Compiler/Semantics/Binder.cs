@@ -1,0 +1,1381 @@
+using System.Globalization;
+using System.Numerics;
+using MiniLang.Core;
+using MiniLang.Core.Builtins;
+using MiniLang.Compiler;
+using MiniLang.Compiler.Syntax;
+using MiniLang.Numerics;
+
+namespace MiniLang.Compiler.Semantics;
+
+/// <summary>
+/// 语义分析与符号绑定。
+///
+/// Binder 完成以下工作：
+/// - 收集显式返回类型函数的签名；
+/// - 按源码顺序绑定全局变量、函数体和顶层语句；
+/// - 处理作用域、块遮蔽、类型转换和 return 类型推导；
+/// - 解析函数调用和内置函数重载；
+/// - 记录函数调用图，检查递归/相互递归函数的显式返回类型规则。
+///
+/// Binder 会把表达式类型、变量符号、调用目标等注解直接写入 AST；
+/// 后续 CodeGenerator 只负责根据这些注解生成指令。
+/// </summary>
+internal sealed class Binder
+{
+    private static readonly HashSet<string> ReservedNames =
+        new(
+            BuiltinCatalog.All.Select(item => item.SourceName),
+            StringComparer.Ordinal);
+
+    private readonly CompilationUnit _unit;
+    private readonly RealContext _realContext;
+    private readonly Dictionary<string, FunctionSymbol> _functionsByName =
+        new(StringComparer.Ordinal);
+    private readonly List<FunctionSymbol> _functions = new();
+    private readonly Dictionary<string, GlobalVariableSymbol> _globalsByName =
+        new(StringComparer.Ordinal);
+    private readonly List<GlobalVariableSymbol> _globals = new();
+    private readonly Dictionary<int, HashSet<int>> _callEdges = new();
+    private FunctionSymbol? _entryFunction;
+    private FunctionContext? _context;
+
+    public Binder(CompilationUnit unit, CompileOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(unit);
+        ArgumentNullException.ThrowIfNull(options);
+
+        _unit = unit;
+        _realContext = new RealContext(options.Precision);
+    }
+
+    /// <summary>完整语法树，带有绑定阶段写入的注解。</summary>
+    public CompilationUnit Unit => _unit;
+
+    /// <summary>隐式入口函数 $script。</summary>
+    public FunctionSymbol EntryFunction =>
+        _entryFunction ??
+        throw new InvalidOperationException("Binder 尚未完成函数准备阶段。");
+
+    /// <summary>模块函数表顺序：$script 在 0，其后是源码顺序的用户函数。</summary>
+    public IReadOnlyList<FunctionSymbol> Functions => _functions;
+
+    /// <summary>按全局槽顺序排列的全局变量。</summary>
+    public IReadOnlyList<GlobalVariableSymbol> Globals => _globals;
+
+    /// <summary>执行完整绑定。</summary>
+    public void Bind()
+    {
+        PrepareFunctions();
+
+        var scriptContext = new FunctionContext(
+            _entryFunction!,
+            isFunctionBody: false,
+            isInferenceMode: false,
+            callerFunctionId: null);
+
+        _context = scriptContext;
+
+        try
+        {
+            foreach (TopLevelItem item in _unit.Items)
+            {
+                switch (item)
+                {
+                    case FunctionDeclaration function:
+                        BindFunction(function);
+                        break;
+
+                    case GlobalVariableDeclaration global:
+                        BindGlobalVariable(global);
+                        break;
+
+                    case TopLevelStatementItem statement:
+                        BindStatement(statement.Statement);
+                        break;
+
+                    default:
+                        throw new InvalidOperationException(
+                            "未知的顶层语法节点。");
+                }
+            }
+        }
+        finally
+        {
+            _context = null;
+        }
+
+        CheckRecursionRules();
+    }
+
+    private void PrepareFunctions()
+    {
+        _entryFunction = new FunctionSymbol(
+            "$script",
+            0,
+            _unit.EndLocation,
+            TypeRef.Void,
+            Array.Empty<TypeRef>(),
+            Array.Empty<string>(),
+            isReturnTypeInferred: false,
+            isSignatureAvailable: true);
+
+        _functions.Add(_entryFunction);
+
+        var functionNames = new HashSet<string>(StringComparer.Ordinal);
+        int nextFunctionId = 1;
+
+        foreach (TopLevelItem item in _unit.Items)
+        {
+            if (item is not FunctionDeclaration declaration)
+            {
+                continue;
+            }
+
+            if (IsReservedName(declaration.Name))
+            {
+                throw Error(
+                    declaration.NameLocation,
+                    "函数名 '" + declaration.Name +
+                    "' 是保留的内置函数名。");
+            }
+
+            if (!functionNames.Add(declaration.Name))
+            {
+                throw Error(
+                    declaration.NameLocation,
+                    "用户函数名称重复：'" + declaration.Name + "'。");
+            }
+
+            ValidateParameters(declaration);
+
+            TypeRef[] parameterTypes = declaration.Parameters
+                .Select(parameter => parameter.Type.Type)
+                .ToArray();
+            string[] parameterNames = declaration.Parameters
+                .Select(parameter => parameter.Name)
+                .ToArray();
+
+            bool isReturnTypeInferred =
+                declaration.ReturnTypeSyntax is null;
+            TypeRef returnType =
+                declaration.ReturnTypeSyntax?.Type ?? TypeRef.Void;
+
+            var symbol = new FunctionSymbol(
+                declaration.Name,
+                nextFunctionId,
+                declaration.NameLocation,
+                returnType,
+                parameterTypes,
+                parameterNames,
+                isReturnTypeInferred,
+                isSignatureAvailable: !isReturnTypeInferred);
+
+            symbol.Declaration = declaration;
+            declaration.Symbol = symbol;
+
+            _functionsByName.Add(declaration.Name, symbol);
+            _functions.Add(symbol);
+            nextFunctionId++;
+        }
+    }
+
+    private void ValidateParameters(FunctionDeclaration declaration)
+    {
+        var parameterNames = new HashSet<string>(StringComparer.Ordinal);
+
+        foreach (ParameterSyntax parameter in declaration.Parameters)
+        {
+            if (IsReservedName(parameter.Name))
+            {
+                throw Error(
+                    parameter.Location,
+                    "参数名 '" + parameter.Name +
+                    "' 是保留的内置函数名。");
+            }
+
+            if (!parameterNames.Add(parameter.Name))
+            {
+                throw Error(
+                    parameter.Location,
+                    "参数名重复：'" + parameter.Name +
+                    "'（函数 '" + declaration.Name + "'）。");
+            }
+
+            if (!TypeRefInfo.IsValueType(parameter.Type.Type))
+            {
+                throw Error(
+                    parameter.Type.Location,
+                    "参数类型不能是 void。");
+            }
+        }
+    }
+
+    private void BindGlobalVariable(GlobalVariableDeclaration declaration)
+    {
+        VariableDeclarationSyntax syntax = declaration.Declaration;
+
+        ValidateVariableName(syntax.Name, syntax.NameLocation);
+
+        if (_globalsByName.ContainsKey(syntax.Name))
+        {
+            throw Error(
+                syntax.NameLocation,
+                "全局变量名称重复：'" + syntax.Name + "'。");
+        }
+
+        TypeRef variableType = BindVariableType(syntax);
+        var symbol = new GlobalVariableSymbol(
+            syntax.Name,
+            variableType,
+            _globals.Count);
+
+        _globals.Add(symbol);
+        _globalsByName.Add(syntax.Name, symbol);
+        declaration.Symbol = symbol;
+    }
+
+    private TypeRef BindVariableType(VariableDeclarationSyntax syntax)
+    {
+        TypeRef initializerType = BindExpression(syntax.Initializer);
+        RequireValue(
+            initializerType,
+            syntax.Initializer.Location,
+            "变量初始化器");
+
+        if (syntax.Type is null)
+        {
+            return initializerType;
+        }
+
+        TypeRef declaredType = syntax.Type.Type;
+        if (!TypeRefInfo.IsValueType(declaredType))
+        {
+            throw Error(
+                syntax.Type.Location,
+                "变量类型不能是 void。");
+        }
+
+        if (!CanConvert(initializerType, declaredType))
+        {
+            throw Error(
+                syntax.Initializer.Location,
+                "初始化器类型 " + TypeName(initializerType) +
+                " 不能转换为变量类型 " + TypeName(declaredType) + "。");
+        }
+
+        return declaredType;
+    }
+
+    private void BindLocalVariable(VariableDeclarationStatement statement)
+    {
+        VariableDeclarationSyntax syntax = statement.Declaration;
+        LocalScope scope = CurrentScope ??
+            throw new InvalidOperationException(
+                "局部变量声明没有可用的局部作用域。");
+
+        ValidateVariableName(syntax.Name, syntax.NameLocation);
+
+        if (scope.Symbols.ContainsKey(syntax.Name))
+        {
+            throw Error(
+                syntax.NameLocation,
+                "同一作用域内变量名重复：'" + syntax.Name + "'。");
+        }
+
+        TypeRef variableType = BindVariableType(syntax);
+        (string slotName, int slot) =
+            _context!.Allocator.Allocate(syntax.Name);
+
+        var symbol = new LocalVariableSymbol(
+            syntax.Name,
+            slotName,
+            variableType,
+            slot);
+
+        _context.Function.Locals.Add(symbol);
+        scope.Symbols.Add(syntax.Name, symbol);
+        statement.Symbol = symbol;
+    }
+
+    private void BindFunction(FunctionDeclaration declaration)
+    {
+        FunctionSymbol symbol = declaration.Symbol ??
+            throw new InvalidOperationException(
+                "函数声明尚未分配函数符号。");
+
+        FunctionContext? previousContext = _context;
+        var context = new FunctionContext(
+            symbol,
+            isFunctionBody: true,
+            isInferenceMode: symbol.IsReturnTypeInferred,
+            callerFunctionId: symbol.FunctionId);
+
+        _context = context;
+
+        try
+        {
+            PushScope();
+
+            for (int index = 0;
+                 index < declaration.Parameters.Count;
+                 index++)
+            {
+                ParameterSyntax parameter = declaration.Parameters[index];
+                TypeRef parameterType = symbol.ParameterTypes[index];
+                var parameterSymbol = new LocalVariableSymbol(
+                    parameter.Name,
+                    parameter.Name,
+                    parameterType,
+                    index);
+
+                context.Allocator.RegisterParameter(parameter.Name);
+                symbol.Parameters.Add(parameterSymbol);
+                CurrentScope!.Symbols.Add(
+                    parameter.Name,
+                    parameterSymbol);
+            }
+
+            BindBlockContents(declaration.Body);
+            FinalizeFunction(declaration, symbol, context);
+        }
+        finally
+        {
+            _context = previousContext;
+        }
+    }
+
+    private void FinalizeFunction(
+        FunctionDeclaration declaration,
+        FunctionSymbol symbol,
+        FunctionContext context)
+    {
+        if (context.IsInferenceMode)
+        {
+            if (context.BareReturns.Count > 0 &&
+                context.ValueReturns.Count > 0)
+            {
+                throw Error(
+                    context.BareReturns[0],
+                    "同一函数不能混合使用 return; 和 return 表达式;。");
+            }
+
+            if (context.ValueReturns.Count == 0)
+            {
+                symbol.SetInferredReturnType(TypeRef.Void);
+                return;
+            }
+
+            TypeRef inferredType = context.ValueReturns[0].Type;
+
+            for (int index = 1;
+                 index < context.ValueReturns.Count;
+                 index++)
+            {
+                ReturnRecord record = context.ValueReturns[index];
+
+                if (record.Type == inferredType)
+                {
+                    continue;
+                }
+
+                if ((inferredType == TypeRef.Int &&
+                     record.Type == TypeRef.Real) ||
+                    (inferredType == TypeRef.Real &&
+                     record.Type == TypeRef.Int))
+                {
+                    inferredType = TypeRef.Real;
+                    continue;
+                }
+
+                throw Error(
+                    record.Location,
+                    "函数返回类型不一致：无法统一为 " +
+                    TypeName(inferredType) + " 或 " +
+                    TypeName(record.Type) + "。");
+            }
+
+            if (!AllPathsReturn(declaration.Body))
+            {
+                throw Error(
+                    declaration.NameLocation,
+                    "非 void 函数并非所有路径都返回值。");
+            }
+
+            symbol.SetInferredReturnType(inferredType);
+        }
+        else if (symbol.ReturnType != TypeRef.Void &&
+                 !AllPathsReturn(declaration.Body))
+        {
+            throw Error(
+                declaration.NameLocation,
+                "非 void 函数并非所有路径都返回值。");
+        }
+    }
+
+    private void CheckRecursionRules()
+    {
+        foreach (FunctionSymbol function in _functions)
+        {
+            if (function.FunctionId == 0)
+            {
+                continue;
+            }
+
+            if (!function.IsReturnTypeInferred)
+            {
+                continue;
+            }
+
+            if (CanReach(function.FunctionId))
+            {
+                throw Error(
+                    function.Location,
+                    "函数 '" + function.Name +
+                    "' 省略了返回类型并参与递归调用；" +
+                    "递归、相互递归以及调用环中的函数必须显式声明返回类型。");
+            }
+        }
+    }
+
+    private bool CanReach(int functionId)
+    {
+        if (!_callEdges.TryGetValue(
+                functionId,
+                out HashSet<int>? directTargets))
+        {
+            return false;
+        }
+
+        var stack = new Stack<int>();
+        var visited = new HashSet<int>();
+
+        foreach (int target in directTargets)
+        {
+            stack.Push(target);
+        }
+
+        while (stack.Count > 0)
+        {
+            int current = stack.Pop();
+
+            if (current == functionId)
+            {
+                return true;
+            }
+
+            if (!visited.Add(current))
+            {
+                continue;
+            }
+
+            if (_callEdges.TryGetValue(
+                    current,
+                    out HashSet<int>? targets))
+            {
+                foreach (int target in targets)
+                {
+                    stack.Push(target);
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private void BindStatement(Statement statement)
+    {
+        switch (statement)
+        {
+            case BlockStatement block:
+                PushScope();
+                try
+                {
+                    BindBlockContents(block);
+                }
+                finally
+                {
+                    PopScope();
+                }
+
+                break;
+
+            case VariableDeclarationStatement variable:
+                BindLocalVariable(variable);
+                break;
+
+            case EmptyStatement:
+                break;
+
+            case IfStatement ifStatement:
+                BindIfStatement(ifStatement);
+                break;
+
+            case WhileStatement whileStatement:
+                BindWhileStatement(whileStatement);
+                break;
+
+            case ForStatement forStatement:
+                BindForStatement(forStatement);
+                break;
+
+            case ReturnStatement returnStatement:
+                BindReturnStatement(returnStatement);
+                break;
+
+            case BreakStatement breakStatement:
+                RequireLoop(breakStatement.Location, "break");
+                break;
+
+            case ContinueStatement continueStatement:
+                RequireLoop(continueStatement.Location, "continue");
+                break;
+
+            case AssignmentStatement assignment:
+                BindAssignmentStatement(assignment);
+                break;
+
+            case ExpressionStatement expressionStatement:
+                BindExpression(expressionStatement.Expression);
+                break;
+
+            default:
+                throw new InvalidOperationException(
+                    "未知的语句节点。");
+        }
+    }
+
+    private void BindBlockContents(BlockStatement block)
+    {
+        foreach (Statement statement in block.Statements)
+        {
+            BindStatement(statement);
+        }
+    }
+
+    private void BindIfStatement(IfStatement statement)
+    {
+        TypeRef conditionType = BindExpression(statement.Condition);
+        RequireBoolean(
+            conditionType,
+            statement.Condition.Location,
+            "if 条件");
+
+        BindStatement(statement.ThenStatement);
+
+        if (statement.ElseStatement is not null)
+        {
+            BindStatement(statement.ElseStatement);
+        }
+    }
+
+    private void BindWhileStatement(WhileStatement statement)
+    {
+        TypeRef conditionType = BindExpression(statement.Condition);
+        RequireBoolean(
+            conditionType,
+            statement.Condition.Location,
+            "while 条件");
+
+        _context!.LoopDepth++;
+        try
+        {
+            BindStatement(statement.Body);
+        }
+        finally
+        {
+            _context.LoopDepth--;
+        }
+    }
+
+    private void BindForStatement(ForStatement statement)
+    {
+        PushScope();
+
+        try
+        {
+            if (statement.Initializer is not null)
+            {
+                BindStatement(statement.Initializer);
+            }
+
+            if (statement.Condition is not null)
+            {
+                TypeRef conditionType =
+                    BindExpression(statement.Condition);
+                RequireBoolean(
+                    conditionType,
+                    statement.Condition.Location,
+                    "for 条件");
+            }
+
+            if (statement.Update is not null)
+            {
+                BindStatement(statement.Update);
+            }
+
+            _context!.LoopDepth++;
+            try
+            {
+                BindStatement(statement.Body);
+            }
+            finally
+            {
+                _context.LoopDepth--;
+            }
+        }
+        finally
+        {
+            PopScope();
+        }
+    }
+
+    private void BindReturnStatement(ReturnStatement statement)
+    {
+        FunctionContext context = _context!;
+
+        if (!context.IsFunctionBody)
+        {
+            throw Error(
+                statement.Location,
+                "return 只能出现在函数体内，不能在顶层使用。");
+        }
+
+        if (statement.Value is null)
+        {
+            if (context.IsInferenceMode)
+            {
+                context.BareReturns.Add(statement.Location);
+                return;
+            }
+
+            if (context.Function.ReturnType != TypeRef.Void)
+            {
+                throw Error(
+                    statement.Location,
+                    "非 void 函数必须返回一个值。");
+            }
+
+            return;
+        }
+
+        TypeRef valueType = BindExpression(statement.Value);
+        RequireValue(
+            valueType,
+            statement.Value.Location,
+            "return 表达式");
+
+        if (context.IsInferenceMode)
+        {
+            context.ValueReturns.Add(
+                new ReturnRecord(valueType, statement.Location));
+            return;
+        }
+
+        if (context.Function.ReturnType == TypeRef.Void)
+        {
+            throw Error(
+                statement.Location,
+                "void 函数不能返回值。");
+        }
+
+        if (!CanConvert(valueType, context.Function.ReturnType))
+        {
+            throw Error(
+                statement.Value.Location,
+                "返回值类型 " + TypeName(valueType) +
+                " 不能转换为函数返回类型 " +
+                TypeName(context.Function.ReturnType) + "。");
+        }
+    }
+
+    private void BindAssignmentStatement(AssignmentStatement statement)
+    {
+        VariableSymbol? target = LookupVariable(statement.Name);
+
+        if (target is null)
+        {
+            if (_functionsByName.ContainsKey(statement.Name))
+            {
+                throw Error(
+                    statement.Location,
+                    "不能给函数名 '" + statement.Name + "' 赋值。");
+            }
+
+            throw Error(
+                statement.Location,
+                "未定义的变量 '" + statement.Name + "'。");
+        }
+
+        TypeRef valueType = BindExpression(statement.Value);
+        RequireValue(
+            valueType,
+            statement.Value.Location,
+            "赋值右值");
+
+        if (!CanConvert(valueType, target.Type))
+        {
+            throw Error(
+                statement.Value.Location,
+                "赋值值类型 " + TypeName(valueType) +
+                " 不能转换为变量类型 " + TypeName(target.Type) + "。");
+        }
+
+        statement.Target = target;
+    }
+
+    private TypeRef BindExpression(Expression expression)
+    {
+        TypeRef type = expression switch
+        {
+            IntLiteralExpression integer => BindIntLiteral(integer),
+            RealLiteralExpression real => BindRealLiteral(real),
+            BoolLiteralExpression => TypeRef.Bool,
+            StringLiteralExpression => TypeRef.String,
+            IdentifierExpression identifier => BindIdentifier(identifier),
+            UnaryExpression unary => BindUnaryExpression(unary),
+            BinaryExpression binary => BindBinaryExpression(binary),
+            CallExpression call => BindCallExpression(call),
+            _ => throw new InvalidOperationException(
+                "未知的表达式节点。")
+        };
+
+        expression.Type = type;
+        return type;
+    }
+
+    private static TypeRef BindIntLiteral(IntLiteralExpression literal)
+    {
+        try
+        {
+            literal.Value = BigInteger.Parse(
+                literal.Text,
+                NumberStyles.None,
+                CultureInfo.InvariantCulture);
+        }
+        catch (FormatException)
+        {
+            throw Error(
+                literal.Location,
+                "无效的整数常量 '" + literal.Text + "'。");
+        }
+
+        return TypeRef.Int;
+    }
+
+    private TypeRef BindRealLiteral(RealLiteralExpression literal)
+    {
+        try
+        {
+            literal.Value = BigReal.Parse(literal.Text, _realContext);
+        }
+        catch (FormatException)
+        {
+            throw Error(
+                literal.Location,
+                "无效的实数常量 '" + literal.Text + "'。");
+        }
+        catch (BigRealException exception)
+        {
+            throw Error(
+                literal.Location,
+                "实数常量超出支持范围：" + exception.Message);
+        }
+
+        return TypeRef.Real;
+    }
+
+    private TypeRef BindIdentifier(IdentifierExpression expression)
+    {
+        VariableSymbol? symbol = LookupVariable(expression.Name);
+
+        if (symbol is null)
+        {
+            if (_functionsByName.ContainsKey(expression.Name))
+            {
+                throw Error(
+                    expression.Location,
+                    "函数 '" + expression.Name + "' 不能作为值使用。");
+            }
+
+            throw Error(
+                expression.Location,
+                "未定义的变量 '" + expression.Name + "'。");
+        }
+
+        expression.Symbol = symbol;
+        return symbol.Type;
+    }
+
+    private TypeRef BindUnaryExpression(UnaryExpression expression)
+    {
+        TypeRef operandType = BindExpression(expression.Operand);
+        RequireValue(
+            operandType,
+            expression.Operand.Location,
+            "一元运算操作数");
+
+        switch (expression.Operator)
+        {
+            case UnaryOperator.Negate:
+                if (!IsNumeric(operandType))
+                {
+                    throw Error(
+                        expression.Location,
+                        "一元负号需要 int 或 real 操作数，实际为 " +
+                        TypeName(operandType) + "。");
+                }
+
+                return operandType;
+
+            case UnaryOperator.LogicalNot:
+                if (operandType != TypeRef.Bool)
+                {
+                    throw Error(
+                        expression.Location,
+                        "! 运算符需要 bool 操作数，实际为 " +
+                        TypeName(operandType) + "。");
+                }
+
+                return TypeRef.Bool;
+
+            default:
+                throw new InvalidOperationException(
+                    "未知的一元运算符。");
+        }
+    }
+
+    private TypeRef BindBinaryExpression(BinaryExpression expression)
+    {
+        TypeRef leftType = BindExpression(expression.Left);
+        RequireValue(
+            leftType,
+            expression.Left.Location,
+            "二元运算左操作数");
+
+        TypeRef rightType = BindExpression(expression.Right);
+        RequireValue(
+            rightType,
+            expression.Right.Location,
+            "二元运算右操作数");
+
+        switch (expression.Operator)
+        {
+            case BinaryOperator.Add:
+            case BinaryOperator.Subtract:
+            case BinaryOperator.Multiply:
+            case BinaryOperator.Divide:
+                if (!IsNumeric(leftType) || !IsNumeric(rightType))
+                {
+                    throw Error(
+                        expression.OperatorLocation,
+                        "算术运算符需要 int 或 real 操作数，实际为 " +
+                        TypeName(leftType) + " 和 " +
+                        TypeName(rightType) + "。");
+                }
+
+                return leftType == TypeRef.Real ||
+                       rightType == TypeRef.Real
+                    ? TypeRef.Real
+                    : TypeRef.Int;
+
+            case BinaryOperator.Modulo:
+                if (leftType != TypeRef.Int ||
+                    rightType != TypeRef.Int)
+                {
+                    throw Error(
+                        expression.OperatorLocation,
+                        "% 运算符的两个操作数都必须是 int。");
+                }
+
+                return TypeRef.Int;
+
+            case BinaryOperator.Power:
+                if (!IsNumeric(leftType))
+                {
+                    throw Error(
+                        expression.OperatorLocation,
+                        "** 的底数必须是 int 或 real，实际为 " +
+                        TypeName(leftType) + "。");
+                }
+
+                if (rightType != TypeRef.Int)
+                {
+                    throw Error(
+                        expression.OperatorLocation,
+                        "** 的指数必须是 int，实际为 " +
+                        TypeName(rightType) + "。");
+                }
+
+                return leftType;
+
+            case BinaryOperator.Equal:
+            case BinaryOperator.NotEqual:
+                if (leftType == rightType ||
+                    (IsNumeric(leftType) && IsNumeric(rightType)))
+                {
+                    return TypeRef.Bool;
+                }
+
+                throw Error(
+                    expression.OperatorLocation,
+                    "相等比较两侧必须类型相同，或同为 int/real 数值，实际为 " +
+                    TypeName(leftType) + " 和 " +
+                    TypeName(rightType) + "。");
+
+            case BinaryOperator.Less:
+            case BinaryOperator.LessOrEqual:
+            case BinaryOperator.Greater:
+            case BinaryOperator.GreaterOrEqual:
+                if (!IsNumeric(leftType) || !IsNumeric(rightType))
+                {
+                    throw Error(
+                        expression.OperatorLocation,
+                        "大小比较需要 int 或 real 操作数，实际为 " +
+                        TypeName(leftType) + " 和 " +
+                        TypeName(rightType) + "。");
+                }
+
+                return TypeRef.Bool;
+
+            case BinaryOperator.LogicalAnd:
+            case BinaryOperator.LogicalOr:
+                if (leftType != TypeRef.Bool ||
+                    rightType != TypeRef.Bool)
+                {
+                    throw Error(
+                        expression.OperatorLocation,
+                        "逻辑运算符需要 bool 操作数，实际为 " +
+                        TypeName(leftType) + " 和 " +
+                        TypeName(rightType) + "。");
+                }
+
+                return TypeRef.Bool;
+
+            default:
+                throw new InvalidOperationException(
+                    "未知的二元运算符。");
+        }
+    }
+
+    private TypeRef BindCallExpression(CallExpression expression)
+    {
+        var argumentTypes = new TypeRef[expression.Arguments.Count];
+
+        for (int index = 0;
+             index < expression.Arguments.Count;
+             index++)
+        {
+            TypeRef argumentType =
+                BindExpression(expression.Arguments[index]);
+            RequireValue(
+                argumentType,
+                expression.Arguments[index].Location,
+                "函数实参");
+            argumentTypes[index] = argumentType;
+        }
+
+        if (_functionsByName.TryGetValue(
+                expression.Name,
+                out FunctionSymbol? function))
+        {
+            if (!function.IsSignatureAvailable)
+            {
+                throw Error(
+                    expression.Location,
+                    "函数 '" + expression.Name +
+                    "' 省略了返回类型，必须先定义后调用；" +
+                    "递归或相互递归函数必须显式声明返回类型。");
+            }
+
+            if (expression.Arguments.Count !=
+                function.ParameterTypes.Count)
+            {
+                throw Error(
+                    expression.Location,
+                    "函数 '" + expression.Name + "' 需要 " +
+                    function.ParameterTypes.Count +
+                    " 个参数，但提供了 " +
+                    expression.Arguments.Count + " 个。");
+            }
+
+            for (int index = 0;
+                 index < expression.Arguments.Count;
+                 index++)
+            {
+                TypeRef argumentType = argumentTypes[index];
+                TypeRef parameterType =
+                    function.ParameterTypes[index];
+
+                if (!CanConvert(argumentType, parameterType))
+                {
+                    throw Error(
+                        expression.Arguments[index].Location,
+                        "第 " + (index + 1) + " 个实参类型 " +
+                        TypeName(argumentType) +
+                        " 不能转换为函数 '" + function.Name +
+                        "' 的参数类型 " + TypeName(parameterType) + "。");
+                }
+            }
+
+            expression.UserFunction = function;
+            AddCallEdge(function.FunctionId);
+            return function.ReturnType;
+        }
+
+        IReadOnlyList<BuiltinDescriptor> overloads =
+            BuiltinCatalog.FindOverloads(expression.Name);
+
+        if (overloads.Count == 0)
+        {
+            throw Error(
+                expression.Location,
+                "未定义的函数 '" + expression.Name + "'。");
+        }
+
+        BuiltinDescriptor builtin =
+            ResolveBuiltinOverload(expression, argumentTypes);
+
+        expression.Builtin = builtin;
+        return builtin.ReturnType;
+    }
+
+    private static BuiltinDescriptor ResolveBuiltinOverload(
+        CallExpression expression,
+        TypeRef[] argumentTypes)
+    {
+        IReadOnlyList<BuiltinDescriptor> candidates =
+            BuiltinCatalog.FindOverloads(expression.Name);
+
+        BuiltinDescriptor? exactMatch = null;
+        BuiltinDescriptor? compatibleMatch = null;
+        int exactCount = 0;
+        int compatibleCount = 0;
+
+        foreach (BuiltinDescriptor candidate in candidates)
+        {
+            if (candidate.Arity != argumentTypes.Length)
+            {
+                continue;
+            }
+
+            bool allCompatible = true;
+            bool allExact = true;
+
+            for (int index = 0;
+                 index < argumentTypes.Length;
+                 index++)
+            {
+                TypeRef parameterType =
+                    candidate.ParameterTypes[index];
+
+                if (!CanConvert(argumentTypes[index], parameterType))
+                {
+                    allCompatible = false;
+                    break;
+                }
+
+                if (argumentTypes[index] != parameterType)
+                {
+                    allExact = false;
+                }
+            }
+
+            if (!allCompatible)
+            {
+                continue;
+            }
+
+            compatibleCount++;
+            compatibleMatch = candidate;
+
+            if (allExact)
+            {
+                exactCount++;
+                exactMatch = candidate;
+            }
+        }
+
+        if (exactCount == 1)
+        {
+            return exactMatch!;
+        }
+
+        if (exactCount > 1)
+        {
+            throw Error(
+                expression.Location,
+                "内置函数 '" + expression.Name +
+                "' 的重载不唯一。");
+        }
+
+        if (compatibleCount == 1)
+        {
+            return compatibleMatch!;
+        }
+
+        if (compatibleCount > 1)
+        {
+            throw Error(
+                expression.Location,
+                "内置函数 '" + expression.Name +
+                "' 的重载不唯一。");
+        }
+
+        throw Error(
+            expression.Location,
+            "没有与实参数量/类型匹配的内置函数 '" +
+            expression.Name + "'。");
+    }
+
+    private void AddCallEdge(int targetFunctionId)
+    {
+        int? callerFunctionId = _context?.CallerFunctionId;
+
+        if (callerFunctionId is null)
+        {
+            return;
+        }
+
+        if (!_callEdges.TryGetValue(
+                callerFunctionId.Value,
+                out HashSet<int>? targets))
+        {
+            targets = new HashSet<int>();
+            _callEdges.Add(callerFunctionId.Value, targets);
+        }
+
+        targets.Add(targetFunctionId);
+    }
+
+    private VariableSymbol? LookupVariable(string name)
+    {
+        if (_context is not null)
+        {
+            for (int index = _context.Scopes.Count - 1;
+                 index >= 0;
+                 index--)
+            {
+                if (_context.Scopes[index].Symbols.TryGetValue(
+                        name,
+                        out LocalVariableSymbol? local))
+                {
+                    return local;
+                }
+            }
+        }
+
+        return _globalsByName.TryGetValue(
+            name,
+            out GlobalVariableSymbol? global)
+            ? global
+            : null;
+    }
+
+    private void PushScope()
+    {
+        if (_context is null)
+        {
+            throw new InvalidOperationException(
+                "当前没有可用的绑定上下文。");
+        }
+
+        _context.Scopes.Add(new LocalScope());
+    }
+
+    private void PopScope()
+    {
+        if (_context is null || _context.Scopes.Count == 0)
+        {
+            throw new InvalidOperationException(
+                "当前没有可弹出的局部作用域。");
+        }
+
+        _context.Scopes.RemoveAt(_context.Scopes.Count - 1);
+    }
+
+    private LocalScope? CurrentScope =>
+        _context is { Scopes.Count: > 0 }
+            ? _context.Scopes[^1]
+            : null;
+
+    private void ValidateVariableName(
+        string name,
+        SourceLocation location)
+    {
+        if (IsReservedName(name))
+        {
+            throw Error(
+                location,
+                "变量名 '" + name + "' 是保留的内置函数名。");
+        }
+    }
+
+    private void RequireLoop(
+        SourceLocation location,
+        string keyword)
+    {
+        if (_context is null || _context.LoopDepth == 0)
+        {
+            throw Error(
+                location,
+                keyword + " 只能出现在循环体内。");
+        }
+    }
+
+    private void RequireValue(
+        TypeRef type,
+        SourceLocation location,
+        string context)
+    {
+        if (!TypeRefInfo.IsValueType(type))
+        {
+            throw Error(
+                location,
+                context + "必须是 int、real、bool 或 string，不能是 void。");
+        }
+    }
+
+    private void RequireBoolean(
+        TypeRef type,
+        SourceLocation location,
+        string context)
+    {
+        if (type != TypeRef.Bool)
+        {
+            throw Error(
+                location,
+                context + "必须是 bool，实际为 " + TypeName(type) + "。");
+        }
+    }
+
+    private static bool CanConvert(TypeRef from, TypeRef to)
+    {
+        if (!TypeRefInfo.IsValueType(from) ||
+            !TypeRefInfo.IsValueType(to))
+        {
+            return false;
+        }
+
+        return from == to ||
+               (from == TypeRef.Int && to == TypeRef.Real);
+    }
+
+    private static bool IsNumeric(TypeRef type)
+    {
+        return type == TypeRef.Int || type == TypeRef.Real;
+    }
+
+    private static bool IsReservedName(string name)
+    {
+        return ReservedNames.Contains(name);
+    }
+
+    private static string TypeName(TypeRef type)
+    {
+        return TypeRefInfo.IsValid(type)
+            ? TypeRefInfo.ToKeyword(type)
+            : "<未知类型>";
+    }
+
+    private static bool AllPathsReturn(Statement statement)
+    {
+        return statement switch
+        {
+            BlockStatement block => block.Statements.Any(AllPathsReturn),
+            IfStatement ifStatement =>
+                ifStatement.ElseStatement is not null &&
+                AllPathsReturn(ifStatement.ThenStatement) &&
+                AllPathsReturn(ifStatement.ElseStatement),
+            ReturnStatement => true,
+            WhileStatement => false,
+            ForStatement => false,
+            _ => false
+        };
+    }
+
+    private static CompileException Error(
+        SourceLocation location,
+        string message)
+    {
+        return new CompileException(location, message);
+    }
+
+    private readonly record struct ReturnRecord(
+        TypeRef Type,
+        SourceLocation Location);
+
+    private sealed class LocalScope
+    {
+        public Dictionary<string, LocalVariableSymbol> Symbols { get; } =
+            new(StringComparer.Ordinal);
+    }
+
+    private sealed class FunctionContext
+    {
+        public FunctionContext(
+            FunctionSymbol function,
+            bool isFunctionBody,
+            bool isInferenceMode,
+            int? callerFunctionId)
+        {
+            Function = function;
+            IsFunctionBody = isFunctionBody;
+            IsInferenceMode = isInferenceMode;
+            CallerFunctionId = callerFunctionId;
+        }
+
+        public FunctionSymbol Function { get; }
+
+        public bool IsFunctionBody { get; }
+
+        public bool IsInferenceMode { get; }
+
+        public int? CallerFunctionId { get; }
+
+        public SlotAllocator Allocator { get; } = new();
+
+        public List<LocalScope> Scopes { get; } = new();
+
+        public int LoopDepth { get; set; }
+
+        public List<ReturnRecord> ValueReturns { get; } = new();
+
+        public List<SourceLocation> BareReturns { get; } = new();
+    }
+
+    private sealed class SlotAllocator
+    {
+        private readonly HashSet<string> _slotNames =
+            new(StringComparer.Ordinal);
+
+        private int _nextSlot;
+
+        public void RegisterParameter(string name)
+        {
+            if (!_slotNames.Add(name))
+            {
+                throw new InvalidOperationException(
+                    "函数参数名重复。");
+            }
+
+            _nextSlot++;
+        }
+
+        public (string SlotName, int Slot) Allocate(string name)
+        {
+            string candidate = name;
+            int suffix = 1;
+
+            while (!_slotNames.Add(candidate))
+            {
+                candidate = name + "$" + suffix;
+                suffix++;
+            }
+
+            int slot = _nextSlot;
+            _nextSlot++;
+            return (candidate, slot);
+        }
+    }
+}

@@ -1,0 +1,10 @@
+<Solution>
+  <Project Path="src/MiniLang.Numerics/MiniLang.Numerics.csproj" />
+  <Project Path="src/MiniLang.Core/MiniLang.Core.csproj" />
+  <Project Path="src/MiniLang.Compiler/MiniLang.Compiler.csproj" />
+  <Project Path="src/MiniLang.Vm/MiniLang.Vm.csproj" />
+  <Project Path="src/MiniLang.Assembler/MiniLang.Assembler.csproj" />
+  <Project Path="src/MiniLang.Disassembler/MiniLang.Disassembler.csproj" />
+  <Project Path="src/MiniLang.Cli/MiniLang.Cli.csproj" />
+  <Project Path="tests/MiniLang.Tests/MiniLang.Tests.csproj" />
+</Solution>

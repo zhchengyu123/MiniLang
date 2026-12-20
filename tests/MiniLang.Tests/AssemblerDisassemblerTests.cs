@@ -1,0 +1,622 @@
+using System.IO;
+using MiniLang.Assembler;
+using MiniLang.Compiler;
+using MiniLang.Core;
+using MiniLang.Core.Builtins;
+using MiniLang.Core.Bytecode;
+using MiniLang.Disassembler;
+using MiniLang.Vm;
+using Xunit;
+
+namespace MiniLang.Tests;
+
+public sealed class AssemblerDisassemblerTests
+{
+    [Fact]
+    public void Assembler_BuildsBasicModuleAndVmExecutesIt()
+    {
+        BytecodeModule module = Assemble(BasicSource);
+
+        Assert.Equal(50, module.Precision);
+        Assert.Equal(0, module.EntryFunctionId);
+        Assert.Equal(2, module.Constants.Count);
+        Assert.Equal(Value.FromInt(1), module.Constants[0]);
+        Assert.Equal(Value.FromInt(2), module.Constants[1]);
+        Assert.Single(module.Globals);
+        Assert.Equal(
+            new GlobalInfo("g", TypeRef.Int),
+            module.Globals[0]);
+        Assert.Null(module.DebugInfo);
+
+        FunctionInfo function = Assert.Single(module.Functions);
+        Assert.Equal("main", function.Name);
+        Assert.Equal(TypeRef.Void, function.ReturnType);
+        Assert.Equal(
+            new Instruction(OpCode.Push, 0),
+            function.Instructions[0]);
+        Assert.Equal(
+            new Instruction(OpCode.StoreLocal, 0),
+            function.Instructions[1]);
+        Assert.Equal(
+            new Instruction(OpCode.LoadLocal, 0),
+            function.Instructions[2]);
+        Assert.Equal(
+            new Instruction(OpCode.Push, 1),
+            function.Instructions[3]);
+        Assert.Equal(
+            new Instruction(OpCode.Add),
+            function.Instructions[4]);
+        Assert.Equal(
+            new Instruction(OpCode.InitGlobal, 0),
+            function.Instructions[5]);
+        Assert.Equal(
+            new Instruction(OpCode.LoadGlobal, 0),
+            function.Instructions[6]);
+        Assert.Equal(
+            new Instruction(
+                OpCode.CallBuiltin,
+                (int)BuiltinId.PrintInt,
+                1),
+            function.Instructions[7]);
+        Assert.Equal(
+            new Instruction(OpCode.ReturnVoid),
+            function.Instructions[8]);
+
+        Assert.Equal("3\n", Execute(module));
+    }
+
+    [Fact]
+    public void Assembler_CanonicalTextRoundTrips()
+    {
+        Assert.Equal(BasicSource, Disassemble(Assemble(BasicSource)));
+        Assert.Equal(DebugSource, Disassemble(Assemble(DebugSource)));
+    }
+
+    [Fact]
+    public void Assembler_NormalizesNonCanonicalNamesCommentsAndLayout()
+    {
+        string source = Text(
+            "; 汇编器应忽略注释和空白布局。",
+            ".precision 20",
+            ".entry main",
+            ".file 0 \"sample.ml\"",
+            ".const zero: int = 0",
+            ".func main() -> void",
+            ".local value: int",
+            "start: ; 自定义标签",
+            "push zero",
+            "store_local value",
+            "jump_if_false done",
+            "jump start",
+            "done:",
+            "return_void",
+            ".endfunc");
+
+        string expected = Text(
+            ".precision 20",
+            ".entry main",
+            ".file 0 \"sample.ml\"",
+            "",
+            ".const c0: int = 0",
+            "",
+            ".func main() -> void",
+            "    .local value: int",
+            "L0:",
+            "    push c0",
+            "    store_local value",
+            "    jump_if_false L1",
+            "    jump L0",
+            "L1:",
+            "    return_void",
+            ".endfunc");
+
+        BytecodeModule module = Assemble(source);
+        Assert.NotNull(module.DebugInfo);
+        Assert.Equal(expected, Disassemble(module));
+    }
+
+    [Fact]
+    public void Assembler_SupportedConstantsAndCanonicalStringEscapes()
+    {
+        string source = Text(
+            ".precision 5",
+            ".entry main",
+            ".const r: real = 1.23456",
+            ".const inf: real = +Infinity",
+            ".const nan: real = NaN",
+            ".const b: bool = true",
+            ".const s: string = \"a\\nb\\u4F60\"",
+            ".func main() -> void",
+            "    return_void",
+            ".endfunc");
+
+        string expected = Text(
+            ".precision 5",
+            ".entry main",
+            "",
+            ".const c0: real = 1.2346",
+            ".const c1: real = Infinity",
+            ".const c2: real = NaN",
+            ".const c3: bool = true",
+            ".const c4: string = \"a\\u000Ab\\u4F60\"",
+            "",
+            ".func main() -> void",
+            "    return_void",
+            ".endfunc");
+
+        BytecodeModule module = Assemble(source);
+
+        Assert.Null(module.DebugInfo);
+        Assert.Equal(expected, Disassemble(module));
+        Assert.True(module.Constants[1].AsReal().IsInfinity);
+        Assert.True(module.Constants[2].AsReal().IsNaN);
+        Assert.Equal(
+            "a\nb\u4F60",
+            module.Constants[4].AsString());
+    }
+
+    [Fact]
+    public void Assembler_DebugInformationRoundTrips()
+    {
+        BytecodeModule module = Assemble(DebugSource);
+
+        Assert.NotNull(module.DebugInfo);
+        Assert.Equal(
+            new[] { "sample.ml" },
+            module.DebugInfo!.Files.ToArray());
+        DebugSpan span = Assert.Single(
+            module.DebugInfo.FunctionSpans[0]);
+        Assert.Equal(
+            new DebugSpan(0, 0, 1, 1, 0),
+            span);
+        Assert.Equal(DebugSource, Disassemble(module));
+    }
+
+    [Fact]
+    public void Assembler_FileTableAndPathsAreCanonicalized()
+    {
+        string source = Text(
+            ".precision 40",
+            ".entry main",
+            ".file 1 \"b.ml\"",
+            ".file 0 \"C:\\\\src\\\\sample.ml\"",
+            ".func main() -> void",
+            "    .loc 0 1 1 0",
+            "    return_void",
+            ".endfunc");
+        string expected = Text(
+            ".precision 40",
+            ".entry main",
+            ".file 0 \"C:\\\\src\\\\sample.ml\"",
+            ".file 1 \"b.ml\"",
+            "",
+            ".func main() -> void",
+            "    .loc 0 1 1 0",
+            "    return_void",
+            ".endfunc");
+
+        BytecodeModule module = Assemble(source);
+
+        Assert.NotNull(module.DebugInfo);
+        Assert.Equal(
+            new[] { @"C:\src\sample.ml", "b.ml" },
+            module.DebugInfo!.Files.ToArray());
+        Assert.Equal(expected, Disassemble(module));
+    }
+
+    [Fact]
+    public void Assembler_UnusedLabelsAreNotStoredOrEmitted()
+    {
+        string source = Text(
+            ".entry main",
+            ".func main() -> void",
+            "unused:",
+            "    return_void",
+            ".endfunc");
+        string expected = Text(
+            ".precision 50",
+            ".entry main",
+            "",
+            ".func main() -> void",
+            "    return_void",
+            ".endfunc");
+
+        BytecodeModule module = Assemble(source);
+
+        Assert.Equal(expected, Disassemble(module));
+    }
+
+    [Fact]
+    public void Assembler_ResolvesForwardCallsAndNonFirstEntryFunction()
+    {
+        string source = Text(
+            ".entry main",
+            ".const c0: int = 5",
+            ".func other() -> void",
+            "    return_void",
+            ".endfunc",
+            ".func main() -> void",
+            "    call helper, 0",
+            "    call_builtin print_int, 1",
+            "    return_void",
+            ".endfunc",
+            ".func helper() -> int",
+            "    push c0",
+            "    return",
+            ".endfunc");
+
+        BytecodeModule module = Assemble(source);
+
+        Assert.Equal(1, module.EntryFunctionId);
+        Assert.Equal(
+            new[] { "other", "main", "helper" },
+            module.Functions.Select(function => function.Name).ToArray());
+        Assert.Equal(
+            new Instruction(OpCode.Call, 2, 0),
+            module.Functions[1].Instructions[0]);
+        Assert.Equal(
+            new Instruction(OpCode.CallBuiltin, 0, 1),
+            module.Functions[1].Instructions[1]);
+        Assert.Equal("5\n", Execute(module));
+    }
+
+    [Fact]
+    public void Assembler_BomIsAccepted()
+    {
+        BytecodeModule plain = Assemble(BasicSource);
+        BytecodeModule withBom = Assemble(
+            "\uFEFF" + BasicSource);
+
+        Assert.Equal(
+            BytecodeSerializer.Serialize(plain),
+            BytecodeSerializer.Serialize(withBom));
+    }
+
+    [Fact]
+    public void CompilerDisassemblerAssemblerRoundTripPreservesModule()
+    {
+        const string source =
+            """
+            fn add(a: int, b: int) -> int {
+                return a + b;
+            }
+            var g = add(1, 2);
+            print(g);
+            """;
+
+        BytecodeModule compiled = MiniLangCompiler.Compile(
+            source,
+            new CompileOptions { FilePath = "roundtrip.ml" });
+        string text = Disassemble(compiled);
+        BytecodeModule reassembled = Assemble(text);
+
+        Assert.Equal(compiled.Precision, reassembled.Precision);
+        Assert.Equal(
+            BytecodeSerializer.Serialize(compiled),
+            BytecodeSerializer.Serialize(reassembled));
+        Assert.Contains(".func $script() -> void", text);
+        Assert.Contains(
+            ".func add(a: int, b: int) -> int",
+            text);
+        Assert.Contains(".file 0 \"roundtrip.ml\"", text);
+        Assert.Equal("3\n", Execute(compiled));
+        Assert.Equal("3\n", Execute(reassembled));
+    }
+
+    [Fact]
+    public void CompilerDisassemblerAssemblerRoundTripPreservesRuntimeLocations()
+    {
+        const string source =
+            """
+            var x = 0;
+            print(1 / x);
+            """;
+
+        BytecodeModule compiled = MiniLangCompiler.Compile(
+            source,
+            new CompileOptions { FilePath = "runtime.ml" });
+        BytecodeModule reassembled = Assemble(
+            Disassemble(compiled));
+
+        VmRuntimeException compiledError =
+            Assert.Throws<VmRuntimeException>(
+                () => Execute(compiled));
+        VmRuntimeException reassembledError =
+            Assert.Throws<VmRuntimeException>(
+                () => Execute(reassembled));
+
+        Assert.Equal(
+            compiledError.Message,
+            reassembledError.Message);
+        Assert.Contains("runtime.ml", compiledError.Message);
+        Assert.Contains("runtime error", compiledError.Message);
+    }
+
+    [Fact]
+    public void Disassembler_OutputUsesLfAndHasNoTrailingSpaces()
+    {
+        BytecodeModule compiled = MiniLangCompiler.Compile(
+            "print(1);",
+            new CompileOptions { FilePath = "source.ml" });
+        string text = Disassemble(compiled);
+
+        Assert.DoesNotContain("\r", text);
+        Assert.False(text.Contains('\uFEFF'));
+        Assert.EndsWith("\n", text);
+
+        foreach (string line in text.Split('\n'))
+        {
+            Assert.Equal(line.TrimEnd(), line);
+        }
+    }
+
+    [Fact]
+    public void Assembler_DoesNotPerformStaticStackTypeChecking()
+    {
+        string source = Text(
+            ".entry main",
+            ".const c0: int = 1",
+            ".func main() -> void",
+            "    push c0",
+            "    jump_if_false done",
+            "    return_void",
+            "done:",
+            "    return_void",
+            ".endfunc");
+
+        BytecodeModule module = Assemble(source);
+        Assert.Throws<VmRuntimeException>(() => Execute(module));
+    }
+
+    [Fact]
+    public void Assembler_ErrorsHavePathLineColumnAndDoNotContinue()
+    {
+        AssertError(
+            Text(".precision 50"),
+            2,
+            "缺少必需的 .entry");
+        AssertError(
+            Text(
+                ".entry main",
+                ".precision 50",
+                ".func main() -> void",
+                "    return_void",
+                ".endfunc"),
+            2,
+            ".precision 必须位于 .entry 之前");
+        AssertError(
+            Text(
+                ".entry main",
+                ".func main() -> void",
+                "    frobnicate",
+                ".endfunc"),
+            3,
+            "未知的指令 'frobnicate'");
+        AssertError(
+            Text(
+                ".entry main",
+                ".func main() -> void",
+                "    push missing",
+                "    pop",
+                "    return_void",
+                ".endfunc"),
+            3,
+            "未定义的常量 'missing'");
+        AssertError(
+            Text(
+                ".entry main",
+                ".func main() -> void",
+                "end:",
+                ".endfunc"),
+            3,
+            "标签后必须有指令");
+        AssertError(
+            Text(
+                ".entry main",
+                ".func main() -> void",
+                "    .loc 0 1 1 0",
+                "    return_void",
+                ".endfunc"),
+            3,
+            ".loc 需要先用 .file");
+        AssertError(
+            Text(
+                ".entry main",
+                ".file 0 \"a.ml\"",
+                ".func main() -> void",
+                "    .loc 0 1 1 0",
+                "    .loc 0 1 1 0",
+                "    return_void",
+                ".endfunc"),
+            5,
+            "最多只能有一个 .loc");
+        AssertError(
+            Text(
+                ".entry main",
+                ".func main() -> void",
+                "    return_void",
+                "    .local x: int",
+                ".endfunc"),
+            4,
+            ".local 必须位于");
+        AssertError(
+            Text(
+                ".entry main",
+                ".const c: int = 1",
+                ".const c: int = 2",
+                ".func main() -> void",
+                "    return_void",
+                ".endfunc"),
+            3,
+            "常量名 'c' 重复");
+        AssertError(
+            Text(
+                ".entry main",
+                ".func main() -> void",
+                "x:",
+                "x:",
+                "    return_void",
+                ".endfunc"),
+            4,
+            "标签 'x' 重复");
+        AssertError(
+            Text(
+                ".entry main",
+                ".func main(a: int) -> void",
+                "    .local a: int",
+                "    return_void",
+                ".endfunc"),
+            3,
+            "局部变量或参数名 'a' 在函数内重复");
+        AssertError(
+            Text(
+                ".entry main",
+                ".func main(a: int) -> void",
+                "    return_void",
+                ".endfunc"),
+            1,
+            "入口函数必须没有参数");
+        AssertError(
+            Text(
+                ".entry main",
+                ".file 1 \"a.ml\"",
+                ".func main() -> void",
+                "    return_void",
+                ".endfunc"),
+            2,
+            "调试文件 ID");
+        AssertError(
+            Text(
+                ".entry main",
+                ".const c0: int = 1",
+                ".func f(a: int) -> int",
+                "    load_local a",
+                "    return",
+                ".endfunc",
+                ".func main() -> void",
+                "    push c0",
+                "    call f, 0",
+                "    pop",
+                "    return_void",
+                ".endfunc"),
+            9,
+            "函数 'f' 需要 1 个参数");
+        AssertError(
+            Text(
+                ".entry main",
+                ".func main() -> void",
+                "    jump nowhere",
+                "    return_void",
+                ".endfunc"),
+            3,
+            "未定义的标签 'nowhere'");
+        AssertError(
+            Text(
+                ".entry main",
+                ".func main() -> void",
+                "    call_builtin print_int, 0",
+                "    return_void",
+                ".endfunc"),
+            3,
+            "内置函数 'print_int' 需要 1 个参数");
+        AssertError(
+            Text(
+                ".entry main",
+                ".func main() -> void",
+                "    return_void"),
+            4,
+            "函数缺少 .endfunc");
+    }
+
+    private static BytecodeModule Assemble(string text)
+    {
+        return MiniLangAssembler.Assemble(
+            text,
+            new AssemblyOptions { FilePath = "test.mlasm" });
+    }
+
+    private static string Disassemble(BytecodeModule module)
+    {
+        return MiniLangDisassembler.Disassemble(module);
+    }
+
+    private static string Execute(BytecodeModule module)
+    {
+        var output = new StringWriter { NewLine = "\n" };
+        var vm = new VirtualMachine(
+            module,
+            new VmOptions { Output = output });
+        vm.Execute();
+        return output.ToString();
+    }
+
+    private static void AssertError(
+        string source,
+        int expectedLine,
+        string expectedMessage)
+    {
+        AssemblyException exception = Assert.Throws<AssemblyException>(
+            () => MiniLangAssembler.Assemble(
+                source,
+                new AssemblyOptions
+                {
+                    FilePath = "error.mlasm"
+                }));
+
+        Assert.Equal("error.mlasm", exception.FilePath);
+        Assert.Equal(expectedLine, exception.Line);
+        Assert.True(exception.Column > 0);
+        Assert.Contains(expectedMessage, exception.ErrorMessage);
+        Assert.StartsWith(
+            "error.mlasm:" + expectedLine + ":",
+            exception.Message);
+        Assert.Contains(": error: ", exception.Message);
+    }
+
+    private static string Text(params string[] lines)
+    {
+        return string.Join("\n", lines) + "\n";
+    }
+
+    private static readonly string BasicSource = Text(
+        ".precision 50",
+        ".entry main",
+        "",
+        ".const c0: int = 1",
+        ".const c1: int = 2",
+        "",
+        ".global g: int",
+        "",
+        ".func main() -> void",
+        "    .local x: int",
+        "    push c0",
+        "    store_local x",
+        "    load_local x",
+        "    push c1",
+        "    add",
+        "    init_global g",
+        "    load_global g",
+        "    call_builtin print_int, 1",
+        "    return_void",
+        ".endfunc");
+
+    private static readonly string DebugSource = Text(
+        ".precision 20",
+        ".entry main",
+        ".file 0 \"sample.ml\"",
+        "",
+        ".const c0: int = 0",
+        "",
+        ".func main() -> void",
+        "    .local x: int",
+        "L0:",
+        "    .loc 0 1 1 0",
+        "    push c0",
+        "    store_local x",
+        "    load_local x",
+        "    jump_if_false L1",
+        "    jump L0",
+        "L1:",
+        "    return_void",
+        ".endfunc");
+}

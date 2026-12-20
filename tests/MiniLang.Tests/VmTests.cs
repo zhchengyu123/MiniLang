@@ -1,0 +1,712 @@
+using System.IO;
+using MiniLang.Compiler;
+using MiniLang.Core;
+using MiniLang.Core.Builtins;
+using MiniLang.Core.Bytecode;
+using MiniLang.Vm;
+using Xunit;
+
+namespace MiniLang.Tests;
+
+public sealed class VmTests
+{
+    private const long DefaultMaxSteps = 200_000;
+
+    [Fact]
+    public void Vm_PrintsAllValueKinds()
+    {
+        const string source = """
+            print(1);
+            print(1.5);
+            print(true);
+            print("hello");
+            print("");
+            """;
+
+        Assert.Equal(
+            "1\n1.5\ntrue\nhello\n\n",
+            Run(source));
+    }
+
+    [Fact]
+    public void Vm_IntegerArithmeticAndPowers()
+    {
+        const string source = """
+            print(7 + 3);
+            print(7 - 3);
+            print(7 * 3);
+            print(7 / 2);
+            print(-7 / 2);
+            print(-7 % 2);
+            print(7 % -2);
+            print(2 ** 10);
+            print(2.0 ** -3);
+            """;
+
+        Assert.Equal(
+            "10\n4\n21\n3\n-3\n-1\n1\n1024\n0.125\n",
+            Run(source));
+    }
+
+    [Fact]
+    public void Vm_RealSpecialValuesPrecisionAndComparisons()
+    {
+        const string source = """
+            var zero = 0.0;
+            var nan = zero / zero;
+            print(nan);
+            print(1.0 / zero);
+            print(-1.0 / zero);
+            print(nan == nan);
+            print(nan != nan);
+            print(nan < 1.0);
+            print(1.0 / 3.0);
+            """;
+
+        Assert.Equal(
+            "NaN\nInfinity\n-Infinity\nfalse\ntrue\nfalse\n0.3333333333\n",
+            Run(source, precision: 10));
+    }
+
+    [Fact]
+    public void Vm_FunctionsRecursionAndVoid()
+    {
+        const string source = """
+            fn fact(n: int) -> int {
+                if (n <= 1) {
+                    return 1;
+                }
+                return n * fact(n - 1);
+            }
+            fn greet() {
+                print("hi");
+            }
+            print(fact(5));
+            greet();
+            """;
+
+        Assert.Equal("120\nhi\n", Run(source));
+    }
+
+    [Fact]
+    public void Vm_ControlFlowLoopsContinueAndBreak()
+    {
+        const string source = """
+            var sum = 0;
+            for (var i = 0; i < 10; i = i + 1) {
+                if (i == 3) {
+                    continue;
+                }
+                if (i == 7) {
+                    break;
+                }
+                sum = sum + i;
+            }
+            print(sum);
+            var count = 0;
+            while (count < 3) {
+                count = count + 1;
+            }
+            print(count);
+            """;
+
+        Assert.Equal("18\n3\n", Run(source));
+    }
+
+    [Fact]
+    public void Vm_EqualityAndRelationalOperators()
+    {
+        const string source = """
+            print("a" == "a");
+            print("a" != "b");
+            print("a" == "b");
+            print(true == false);
+            print(true != false);
+            print(3 > 2);
+            print(2 >= 2);
+            print(3 < 2);
+            print(2 <= 2);
+            """;
+
+        Assert.Equal(
+            "true\ntrue\nfalse\nfalse\ntrue\ntrue\ntrue\nfalse\ntrue\n",
+            Run(source));
+    }
+
+    [Fact]
+    public void Vm_ShortCircuitEvaluation()
+    {
+        const string source = """
+            fn no() -> bool {
+                print("no");
+                return false;
+            }
+            fn yes() -> bool {
+                print("yes");
+                return true;
+            }
+            print(no() && yes());
+            print(yes() || no());
+            print(!false);
+            """;
+
+        Assert.Equal(
+            "no\nfalse\nyes\ntrue\ntrue\n",
+            Run(source));
+    }
+
+    [Fact]
+    public void Vm_EvaluationOrderIsLeftToRight()
+    {
+        const string source = """
+            fn trace(value: int) -> int {
+                print(value);
+                return value;
+            }
+            fn pair(a: int, b: int) -> int {
+                return a * 10 + b;
+            }
+            print(pair(trace(1), trace(2)));
+            print(trace(3) * trace(4));
+            """;
+
+        Assert.Equal(
+            "1\n2\n12\n3\n4\n12\n",
+            Run(source));
+    }
+
+    [Fact]
+    public void Vm_BuiltinsAndConversions()
+    {
+        const string source = """
+            print(toString(123));
+            print(toString(2.5));
+            print(toString(true));
+            print(toInt(2.9));
+            print(toReal(3));
+            print(abs(-5));
+            print(abs(-2.5));
+            print(floor(-2.3));
+            print(ceil(-2.3));
+            print(sqrt(2.25));
+            print(sqrt(-1.0));
+            """;
+
+        Assert.Equal(
+            "123\n2.5\ntrue\n2\n3.0\n5\n2.5\n-3.0\n-2.0\n1.5\nNaN\n",
+            Run(source));
+    }
+
+    [Fact]
+    public void Vm_ImplicitConversionsAndMixedNumericOperators()
+    {
+        const string source = """
+            print(1 + 2.0);
+            print(1.5 + 2.5);
+            print(1.5 - 0.5);
+            print(1.5 * 2.0);
+            var x: real = 3;
+            print(x);
+            print(1 == 2.0);
+            fn f(v: real) -> real {
+                return v;
+            }
+            print(f(4));
+            """;
+
+        Assert.Equal(
+            "3.0\n4.0\n1.0\n3.0\n3.0\nfalse\n4.0\n",
+            Run(source));
+    }
+
+    [Fact]
+    public void Vm_IfElseAndInferredReturnType()
+    {
+        const string source = """
+            fn choose(flag: bool) -> int {
+                if (flag) {
+                    return 1;
+                } else {
+                    return 2;
+                }
+            }
+            fn mixed(flag: bool) {
+                if (flag) {
+                    return 1;
+                } else {
+                    return 2.5;
+                }
+            }
+            print(choose(true));
+            print(choose(false));
+            print(mixed(true));
+            print(mixed(false));
+            """;
+
+        Assert.Equal("1\n2\n1.0\n2.5\n", Run(source));
+    }
+
+    [Fact]
+    public void Vm_LocalScopesAndShadowing()
+    {
+        const string source = """
+            var x = 1;
+            {
+                var x = 2;
+                print(x);
+            }
+            print(x);
+            fn f(x: int) -> int {
+                {
+                    var x = x + 10;
+                    return x;
+                }
+            }
+            print(f(5));
+            """;
+
+        Assert.Equal("2\n1\n15\n", Run(source));
+    }
+
+    [Fact]
+    public void Vm_LoopsWithContinueBreakAndReturn()
+    {
+        const string source = """
+            var count = 0;
+            for (;;) {
+                count = count + 1;
+                if (count == 3) {
+                    break;
+                }
+            }
+            print(count);
+            var i = 0;
+            var sum = 0;
+            while (i < 5) {
+                i = i + 1;
+                if (i == 2) {
+                    continue;
+                }
+                sum = sum + i;
+            }
+            print(sum);
+            fn find() -> int {
+                var n = 0;
+                while (true) {
+                    if (n == 4) {
+                        return n;
+                    }
+                    n = n + 1;
+                }
+                return -1;
+            }
+            print(find());
+            """;
+
+        Assert.Equal("3\n13\n4\n", Run(source));
+    }
+
+    [Fact]
+    public void Vm_GlobalInitializationAndStore()
+    {
+        const string source = """
+            var g = 1;
+            fn read() -> int {
+                return g;
+            }
+            print(read());
+            g = 2;
+            print(read());
+            """;
+
+        Assert.Equal("1\n2\n", Run(source));
+    }
+
+    [Fact]
+    public void Vm_UninitializedGlobalReadIsRuntimeError()
+    {
+        const string source = """
+            var a = read();
+            var b = 1;
+            fn read() -> int {
+                return b;
+            }
+            """;
+
+        VmRuntimeException error = RunError(source);
+        Assert.Contains("全局变量 'b' 尚未初始化", error.ErrorMessage);
+    }
+
+    [Fact]
+    public void Vm_RuntimeErrorsForInvalidOperations()
+    {
+        VmRuntimeException division =
+            RunError("print(1 / 0);");
+        Assert.Contains("整数除法的除数为零", division.ErrorMessage);
+
+        VmRuntimeException modulo =
+            RunError("print(1 % 0);");
+        Assert.Contains("整数取模的除数为零", modulo.ErrorMessage);
+
+        VmRuntimeException negativePower =
+            RunError("print(2 ** -1);");
+        Assert.Contains("指数不能为负", negativePower.ErrorMessage);
+
+        VmRuntimeException invalidToInt =
+            RunError("print(toInt(1.0 / 0.0));");
+        Assert.Contains("非有限", invalidToInt.ErrorMessage);
+    }
+
+    [Fact]
+    public void Vm_MaxStepsStopsInfiniteLoop()
+    {
+        BytecodeModule module = Compile("while (true) { }");
+        var vm = new VirtualMachine(
+            module,
+            new VmOptions
+            {
+                Output = TextWriter.Null,
+                MaxSteps = 50
+            });
+
+        VmRuntimeException error = Assert.Throws<VmRuntimeException>(
+            () => vm.Execute());
+
+        Assert.Contains("最大执行步数", error.ErrorMessage);
+        Assert.Equal("$script", error.FunctionName);
+        Assert.NotNull(error.InstructionIndex);
+    }
+
+    [Fact]
+    public void Vm_TraceIsSeparateAndCountsExecutedInstructions()
+    {
+        BytecodeModule module = Compile("print(1 + 2);");
+        var output = new StringWriter { NewLine = "\n" };
+        var trace = new StringWriter { NewLine = "\n" };
+        var vm = new VirtualMachine(
+            module,
+            new VmOptions
+            {
+                Output = output,
+                Trace = true,
+                TraceWriter = trace,
+                MaxSteps = DefaultMaxSteps
+            });
+
+        VmExecutionResult result = vm.Execute();
+        string traceText = trace.ToString();
+        string[] traceLines = traceText.Split(
+            '\n',
+            StringSplitOptions.RemoveEmptyEntries);
+
+        Assert.Equal("3\n", output.ToString());
+        Assert.NotEmpty(traceText);
+        Assert.Contains("[step 1]", traceText);
+        Assert.Contains("$script[", traceText);
+        Assert.Contains(" | stack: [", traceText);
+        Assert.Equal(result.StepCount, (long)traceLines.Length);
+    }
+
+    [Fact]
+    public void Vm_RuntimeErrorIncludesDebugLocation()
+    {
+        const string source = """
+            print(1);
+            print(1 / 0);
+            """;
+
+        var output = new StringWriter { NewLine = "\n" };
+        BytecodeModule module =
+            Compile(source, includeDebugInfo: true);
+        var vm = new VirtualMachine(
+            module,
+            new VmOptions { Output = output });
+
+        VmRuntimeException error = Assert.Throws<VmRuntimeException>(
+            () => vm.Execute());
+
+        Assert.Equal("1\n", output.ToString());
+        Assert.True(error.Location.HasValue);
+        Assert.Equal("test.ml", error.Location.Value.FilePath);
+        Assert.Equal(2, error.Location.Value.Line);
+        Assert.Equal("$script", error.FunctionName);
+        Assert.NotNull(error.InstructionIndex);
+        Assert.Contains("runtime error", error.Message);
+    }
+
+    [Fact]
+    public void Vm_RuntimeErrorWithoutDebugInfoUsesFunctionAndInstruction()
+    {
+        const string source = """
+            print(1);
+            print(1 / 0);
+            """;
+
+        BytecodeModule module =
+            Compile(source, includeDebugInfo: false);
+        var vm = new VirtualMachine(
+            module,
+            new VmOptions { Output = TextWriter.Null });
+
+        VmRuntimeException error = Assert.Throws<VmRuntimeException>(
+            () => vm.Execute());
+
+        Assert.Null(error.Location);
+        Assert.Equal("$script", error.FunctionName);
+        Assert.NotNull(error.InstructionIndex);
+        Assert.Contains("$script[", error.Message);
+    }
+
+    [Fact]
+    public void Vm_ExecutesDupAndPop()
+    {
+        FunctionInfo entry = VoidEntry(
+            new Instruction(OpCode.Push, 0),
+            new Instruction(OpCode.Dup),
+            new Instruction(
+                OpCode.CallBuiltin,
+                (int)BuiltinId.PrintInt,
+                1),
+            new Instruction(OpCode.Pop),
+            new Instruction(OpCode.ReturnVoid));
+
+        BytecodeModule module = CreateModule(
+            new[] { Value.FromInt(5) },
+            new[] { entry });
+
+        var output = new StringWriter { NewLine = "\n" };
+        var vm = new VirtualMachine(
+            module,
+            new VmOptions
+            {
+                Output = output,
+                MaxSteps = DefaultMaxSteps
+            });
+
+        VmExecutionResult result = vm.Execute();
+
+        Assert.Equal("5\n", output.ToString());
+        Assert.Equal(5, result.StepCount);
+    }
+
+    [Fact]
+    public void Vm_RejectsInvalidStackOperationsAndReturnShape()
+    {
+        BytecodeModule arithmeticTypeMismatch = CreateModule(
+            new[] { Value.FromInt(1), Value.FromBool(true) },
+            new[]
+            {
+                VoidEntry(
+                    new Instruction(OpCode.Push, 0),
+                    new Instruction(OpCode.Push, 1),
+                    new Instruction(OpCode.Add),
+                    new Instruction(OpCode.Pop),
+                    new Instruction(OpCode.ReturnVoid))
+            });
+        Assert.Contains(
+            "算术运算",
+            ExecuteHandcrafted(arithmeticTypeMismatch).ErrorMessage);
+
+        BytecodeModule stackUnderflow = CreateModule(
+            Array.Empty<Value>(),
+            new[]
+            {
+                VoidEntry(
+                    new Instruction(OpCode.Pop),
+                    new Instruction(OpCode.ReturnVoid))
+            });
+        Assert.Contains(
+            "操作数栈下溢",
+            ExecuteHandcrafted(stackUnderflow).ErrorMessage);
+
+        BytecodeModule returnStackImbalance = CreateModule(
+            new[] { Value.FromInt(1) },
+            new[]
+            {
+                VoidEntry(
+                    new Instruction(OpCode.Push, 0),
+                    new Instruction(OpCode.ReturnVoid))
+            });
+        Assert.Contains(
+            "操作数栈不平衡",
+            ExecuteHandcrafted(returnStackImbalance).ErrorMessage);
+
+        BytecodeModule fallthrough = CreateModule(
+            new[] { Value.FromInt(1) },
+            new[]
+            {
+                VoidEntry(new Instruction(OpCode.Push, 0))
+            });
+        Assert.Contains(
+            "执行到末尾",
+            ExecuteHandcrafted(fallthrough).ErrorMessage);
+    }
+
+    [Fact]
+    public void Vm_RejectsUninitializedSlotsAndInvalidCallArguments()
+    {
+        var localEntry = new FunctionInfo(
+            "$script",
+            TypeRef.Void,
+            Array.Empty<TypeRef>(),
+            Array.Empty<string>(),
+            new[] { TypeRef.Int },
+            new[] { "x" },
+            new[]
+            {
+                new Instruction(OpCode.LoadLocal, 0),
+                new Instruction(OpCode.Pop),
+                new Instruction(OpCode.ReturnVoid)
+            });
+        BytecodeModule uninitializedLocal = CreateModule(
+            Array.Empty<Value>(),
+            new[] { localEntry });
+        Assert.Contains(
+            "局部变量 'x' 尚未初始化",
+            ExecuteHandcrafted(uninitializedLocal).ErrorMessage);
+
+        BytecodeModule uninitializedGlobal = CreateModule(
+            Array.Empty<Value>(),
+            new[]
+            {
+                VoidEntry(
+                    new Instruction(OpCode.LoadGlobal, 0),
+                    new Instruction(OpCode.Pop),
+                    new Instruction(OpCode.ReturnVoid))
+            },
+            new[] { new GlobalInfo("g", TypeRef.Int) });
+        Assert.Contains(
+            "全局变量 'g' 尚未初始化",
+            ExecuteHandcrafted(uninitializedGlobal).ErrorMessage);
+
+        FunctionInfo callee = new(
+            "f",
+            TypeRef.Int,
+            new[] { TypeRef.Int },
+            new[] { "x" },
+            Array.Empty<TypeRef>(),
+            Array.Empty<string>(),
+            new[]
+            {
+                new Instruction(OpCode.LoadLocal, 0),
+                new Instruction(OpCode.Return)
+            });
+        BytecodeModule invalidUserCall = CreateModule(
+            new[] { Value.FromBool(true) },
+            new[]
+            {
+                VoidEntry(
+                    new Instruction(OpCode.Push, 0),
+                    new Instruction(OpCode.Call, 1, 1),
+                    new Instruction(OpCode.Pop),
+                    new Instruction(OpCode.ReturnVoid)),
+                callee
+            });
+        Assert.Contains(
+            "实参类型",
+            ExecuteHandcrafted(invalidUserCall).ErrorMessage);
+
+        BytecodeModule invalidBuiltinCall = CreateModule(
+            new[] { Value.FromBool(true) },
+            new[]
+            {
+                VoidEntry(
+                    new Instruction(OpCode.Push, 0),
+                    new Instruction(
+                        OpCode.CallBuiltin,
+                        (int)BuiltinId.SqrtReal,
+                        1),
+                    new Instruction(OpCode.Pop),
+                    new Instruction(OpCode.ReturnVoid))
+            });
+        Assert.Contains(
+            "实参类型",
+            ExecuteHandcrafted(invalidBuiltinCall).ErrorMessage);
+    }
+
+    private static BytecodeModule Compile(
+        string source,
+        bool includeDebugInfo = false,
+        int precision = 50)
+    {
+        return MiniLangCompiler.Compile(
+            source,
+            new CompileOptions
+            {
+                FilePath = "test.ml",
+                IncludeDebugInfo = includeDebugInfo,
+                Precision = precision
+            });
+    }
+
+    private static string Run(
+        string source,
+        int precision = 50)
+    {
+        BytecodeModule module = Compile(source, precision: precision);
+        var output = new StringWriter { NewLine = "\n" };
+        var vm = new VirtualMachine(
+            module,
+            new VmOptions
+            {
+                Output = output,
+                MaxSteps = DefaultMaxSteps
+            });
+        vm.Execute();
+        return output.ToString();
+    }
+
+    private static VmRuntimeException RunError(string source)
+    {
+        BytecodeModule module = Compile(source);
+        var vm = new VirtualMachine(
+            module,
+            new VmOptions
+            {
+                Output = TextWriter.Null,
+                MaxSteps = DefaultMaxSteps
+            });
+        return Assert.Throws<VmRuntimeException>(
+            () => vm.Execute());
+    }
+
+    private static BytecodeModule CreateModule(
+        Value[] constants,
+        FunctionInfo[] functions,
+        GlobalInfo[]? globals = null)
+    {
+        return new BytecodeModule(
+            50,
+            0,
+            constants,
+            globals ?? Array.Empty<GlobalInfo>(),
+            functions);
+    }
+
+    private static FunctionInfo VoidEntry(
+        params Instruction[] instructions)
+    {
+        return new FunctionInfo(
+            "$script",
+            TypeRef.Void,
+            Array.Empty<TypeRef>(),
+            Array.Empty<string>(),
+            Array.Empty<TypeRef>(),
+            Array.Empty<string>(),
+            instructions);
+    }
+
+    private static VmRuntimeException ExecuteHandcrafted(
+        BytecodeModule module)
+    {
+        var vm = new VirtualMachine(
+            module,
+            new VmOptions
+            {
+                Output = TextWriter.Null,
+                MaxSteps = DefaultMaxSteps
+            });
+        return Assert.Throws<VmRuntimeException>(
+            () => vm.Execute());
+    }
+}

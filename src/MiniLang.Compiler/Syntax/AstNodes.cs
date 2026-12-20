@@ -1,0 +1,458 @@
+using System.Numerics;
+using MiniLang.Core;
+using MiniLang.Core.Builtins;
+using MiniLang.Compiler.Semantics;
+using MiniLang.Numerics;
+
+namespace MiniLang.Compiler.Syntax;
+
+internal abstract class AstNode
+{
+    protected AstNode(SourceLocation location)
+    {
+        Location = location;
+    }
+
+    public SourceLocation Location { get; }
+}
+
+internal sealed class CompilationUnit
+{
+    public CompilationUnit(
+        IReadOnlyList<TopLevelItem> items,
+        SourceLocation endLocation)
+    {
+        ArgumentNullException.ThrowIfNull(items);
+
+        Items = items.ToArray();
+        EndLocation = endLocation;
+    }
+
+    public IReadOnlyList<TopLevelItem> Items { get; }
+
+    public SourceLocation EndLocation { get; }
+}
+
+internal abstract class TopLevelItem : AstNode
+{
+    protected TopLevelItem(SourceLocation location)
+        : base(location)
+    {
+    }
+}
+
+internal sealed class FunctionDeclaration : TopLevelItem
+{
+    public FunctionDeclaration(
+        SourceLocation location,
+        string name,
+        SourceLocation nameLocation,
+        IReadOnlyList<ParameterSyntax> parameters,
+        TypeSyntax? returnType,
+        BlockStatement body)
+        : base(location)
+    {
+        ArgumentNullException.ThrowIfNull(parameters);
+        ArgumentNullException.ThrowIfNull(body);
+
+        Name = name;
+        NameLocation = nameLocation;
+        Parameters = parameters.ToArray();
+        ReturnTypeSyntax = returnType;
+        Body = body;
+    }
+
+    public string Name { get; }
+
+    public SourceLocation NameLocation { get; }
+
+    public IReadOnlyList<ParameterSyntax> Parameters { get; }
+
+    public TypeSyntax? ReturnTypeSyntax { get; }
+
+    public BlockStatement Body { get; }
+
+    public FunctionSymbol? Symbol { get; set; }
+}
+
+internal sealed class GlobalVariableDeclaration : TopLevelItem
+{
+    public GlobalVariableDeclaration(VariableDeclarationSyntax declaration)
+        : base(declaration.Location)
+    {
+        ArgumentNullException.ThrowIfNull(declaration);
+        Declaration = declaration;
+    }
+
+    public VariableDeclarationSyntax Declaration { get; }
+
+    public GlobalVariableSymbol? Symbol { get; set; }
+}
+
+internal sealed class TopLevelStatementItem : TopLevelItem
+{
+    public TopLevelStatementItem(Statement statement)
+        : base(statement.Location)
+    {
+        ArgumentNullException.ThrowIfNull(statement);
+        Statement = statement;
+    }
+
+    public Statement Statement { get; }
+}
+
+internal sealed class ParameterSyntax : AstNode
+{
+    public ParameterSyntax(
+        SourceLocation location,
+        string name,
+        TypeSyntax type)
+        : base(location)
+    {
+        Name = name;
+        Type = type;
+    }
+
+    public string Name { get; }
+
+    public TypeSyntax Type { get; }
+}
+
+internal sealed class TypeSyntax : AstNode
+{
+    public TypeSyntax(SourceLocation location, TypeRef type)
+        : base(location)
+    {
+        Type = type;
+    }
+
+    public TypeRef Type { get; }
+}
+
+internal sealed class VariableDeclarationSyntax : AstNode
+{
+    public VariableDeclarationSyntax(
+        SourceLocation location,
+        string name,
+        SourceLocation nameLocation,
+        TypeSyntax? type,
+        Expression initializer)
+        : base(location)
+    {
+        ArgumentNullException.ThrowIfNull(initializer);
+
+        Name = name;
+        NameLocation = nameLocation;
+        Type = type;
+        Initializer = initializer;
+    }
+
+    public string Name { get; }
+
+    public SourceLocation NameLocation { get; }
+
+    public TypeSyntax? Type { get; }
+
+    public Expression Initializer { get; }
+}
+
+internal abstract class Statement : AstNode
+{
+    protected Statement(SourceLocation location)
+        : base(location)
+    {
+    }
+}
+
+internal sealed class BlockStatement : Statement
+{
+    public BlockStatement(
+        SourceLocation location,
+        IReadOnlyList<Statement> statements)
+        : base(location)
+    {
+        ArgumentNullException.ThrowIfNull(statements);
+        Statements = statements.ToArray();
+    }
+
+    public IReadOnlyList<Statement> Statements { get; }
+}
+
+internal sealed class VariableDeclarationStatement : Statement
+{
+    public VariableDeclarationStatement(VariableDeclarationSyntax declaration)
+        : base(declaration.Location)
+    {
+        ArgumentNullException.ThrowIfNull(declaration);
+        Declaration = declaration;
+    }
+
+    public VariableDeclarationSyntax Declaration { get; }
+
+    public LocalVariableSymbol? Symbol { get; set; }
+}
+
+internal sealed class EmptyStatement : Statement
+{
+    public EmptyStatement(SourceLocation location)
+        : base(location)
+    {
+    }
+}
+
+internal sealed class IfStatement : Statement
+{
+    public IfStatement(
+        SourceLocation location,
+        Expression condition,
+        Statement thenStatement,
+        Statement? elseStatement)
+        : base(location)
+    {
+        Condition = condition;
+        ThenStatement = thenStatement;
+        ElseStatement = elseStatement;
+    }
+
+    public Expression Condition { get; }
+
+    public Statement ThenStatement { get; }
+
+    public Statement? ElseStatement { get; }
+}
+
+internal sealed class WhileStatement : Statement
+{
+    public WhileStatement(
+        SourceLocation location,
+        Expression condition,
+        Statement body)
+        : base(location)
+    {
+        Condition = condition;
+        Body = body;
+    }
+
+    public Expression Condition { get; }
+
+    public Statement Body { get; }
+}
+
+internal sealed class ForStatement : Statement
+{
+    public ForStatement(
+        SourceLocation location,
+        Statement? initializer,
+        Expression? condition,
+        Statement? update,
+        Statement body)
+        : base(location)
+    {
+        Initializer = initializer;
+        Condition = condition;
+        Update = update;
+        Body = body;
+    }
+
+    public Statement? Initializer { get; }
+
+    public Expression? Condition { get; }
+
+    public Statement? Update { get; }
+
+    public Statement Body { get; }
+}
+
+internal sealed class ReturnStatement : Statement
+{
+    public ReturnStatement(SourceLocation location, Expression? value)
+        : base(location)
+    {
+        Value = value;
+    }
+
+    public Expression? Value { get; }
+}
+
+internal sealed class BreakStatement : Statement
+{
+    public BreakStatement(SourceLocation location)
+        : base(location)
+    {
+    }
+}
+
+internal sealed class ContinueStatement : Statement
+{
+    public ContinueStatement(SourceLocation location)
+        : base(location)
+    {
+    }
+}
+
+internal sealed class AssignmentStatement : Statement
+{
+    public AssignmentStatement(
+        SourceLocation location,
+        string name,
+        Expression value)
+        : base(location)
+    {
+        Name = name;
+        Value = value;
+    }
+
+    public string Name { get; }
+
+    public Expression Value { get; }
+
+    public VariableSymbol? Target { get; set; }
+}
+
+internal sealed class ExpressionStatement : Statement
+{
+    public ExpressionStatement(Expression expression)
+        : base(expression.Location)
+    {
+        Expression = expression;
+    }
+
+    public Expression Expression { get; }
+}
+
+internal abstract class Expression : AstNode
+{
+    protected Expression(SourceLocation location)
+        : base(location)
+    {
+    }
+
+    /// <summary>由绑定阶段设置的表达式类型。</summary>
+    public TypeRef Type { get; set; } = TypeRef.Void;
+}
+
+internal sealed class IntLiteralExpression : Expression
+{
+    public IntLiteralExpression(SourceLocation location, string text)
+        : base(location)
+    {
+        Text = text;
+    }
+
+    public string Text { get; }
+
+    public BigInteger Value { get; set; }
+}
+
+internal sealed class RealLiteralExpression : Expression
+{
+    public RealLiteralExpression(SourceLocation location, string text)
+        : base(location)
+    {
+        Text = text;
+    }
+
+    public string Text { get; }
+
+    public BigReal? Value { get; set; }
+}
+
+internal sealed class BoolLiteralExpression : Expression
+{
+    public BoolLiteralExpression(SourceLocation location, bool value)
+        : base(location)
+    {
+        Value = value;
+    }
+
+    public bool Value { get; }
+}
+
+internal sealed class StringLiteralExpression : Expression
+{
+    public StringLiteralExpression(SourceLocation location, string value)
+        : base(location)
+    {
+        Value = value;
+    }
+
+    public string Value { get; }
+}
+
+internal sealed class IdentifierExpression : Expression
+{
+    public IdentifierExpression(SourceLocation location, string name)
+        : base(location)
+    {
+        Name = name;
+    }
+
+    public string Name { get; }
+
+    public VariableSymbol? Symbol { get; set; }
+}
+
+internal sealed class UnaryExpression : Expression
+{
+    public UnaryExpression(
+        SourceLocation location,
+        UnaryOperator @operator,
+        Expression operand)
+        : base(location)
+    {
+        Operator = @operator;
+        Operand = operand;
+    }
+
+    public UnaryOperator Operator { get; }
+
+    public Expression Operand { get; }
+}
+
+internal sealed class BinaryExpression : Expression
+{
+    public BinaryExpression(
+        SourceLocation location,
+        BinaryOperator @operator,
+        SourceLocation operatorLocation,
+        Expression left,
+        Expression right)
+        : base(location)
+    {
+        Operator = @operator;
+        OperatorLocation = operatorLocation;
+        Left = left;
+        Right = right;
+    }
+
+    public BinaryOperator Operator { get; }
+
+    public SourceLocation OperatorLocation { get; }
+
+    public Expression Left { get; }
+
+    public Expression Right { get; }
+}
+
+internal sealed class CallExpression : Expression
+{
+    public CallExpression(
+        SourceLocation location,
+        string name,
+        IReadOnlyList<Expression> arguments)
+        : base(location)
+    {
+        ArgumentNullException.ThrowIfNull(arguments);
+
+        Name = name;
+        Arguments = arguments.ToArray();
+    }
+
+    public string Name { get; }
+
+    public IReadOnlyList<Expression> Arguments { get; }
+
+    public FunctionSymbol? UserFunction { get; set; }
+
+    public BuiltinDescriptor? Builtin { get; set; }
+}

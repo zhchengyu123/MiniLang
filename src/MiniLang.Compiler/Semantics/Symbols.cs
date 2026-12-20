@@ -1,0 +1,136 @@
+using MiniLang.Core;
+using MiniLang.Compiler.Syntax;
+
+namespace MiniLang.Compiler.Semantics;
+
+/// <summary>变量符号的公共基类。</summary>
+internal abstract class VariableSymbol
+{
+    protected VariableSymbol(string name, TypeRef type)
+    {
+        Name = name;
+        Type = type;
+    }
+
+    /// <summary>源码中的变量名。</summary>
+    public string Name { get; }
+
+    /// <summary>变量类型。</summary>
+    public TypeRef Type { get; }
+}
+
+/// <summary>全局变量符号；Slot 是模块 Globals 表中的槽号。</summary>
+internal sealed class GlobalVariableSymbol : VariableSymbol
+{
+    public GlobalVariableSymbol(
+        string name,
+        TypeRef type,
+        int slot)
+        : base(name, type)
+    {
+        Slot = slot;
+    }
+
+    public int Slot { get; }
+}
+
+/// <summary>
+/// 局部变量或参数符号。
+/// Name 是源码名，SlotName 是写入函数元数据的唯一名称
+/// （块遮蔽时可能带 '$' 后缀）。
+/// </summary>
+internal sealed class LocalVariableSymbol : VariableSymbol
+{
+    public LocalVariableSymbol(
+        string name,
+        string slotName,
+        TypeRef type,
+        int slot)
+        : base(name, type)
+    {
+        SlotName = slotName;
+        Slot = slot;
+    }
+
+    public string SlotName { get; }
+
+    public int Slot { get; }
+}
+
+/// <summary>
+/// 用户函数（以及隐式入口 $script）的符号。
+/// explicit 返回类型的函数在预处理阶段就可用；
+/// 省略返回类型的函数要在函数体分析完成后才变为可调用。
+/// </summary>
+internal sealed class FunctionSymbol
+{
+    public FunctionSymbol(
+        string name,
+        int functionId,
+        SourceLocation location,
+        TypeRef returnType,
+        IReadOnlyList<TypeRef> parameterTypes,
+        IReadOnlyList<string> parameterNames,
+        bool isReturnTypeInferred,
+        bool isSignatureAvailable)
+    {
+        ArgumentNullException.ThrowIfNull(parameterTypes);
+        ArgumentNullException.ThrowIfNull(parameterNames);
+
+        Name = name;
+        FunctionId = functionId;
+        Location = location;
+        ReturnType = returnType;
+        ParameterTypes = parameterTypes.ToArray();
+        ParameterNames = parameterNames.ToArray();
+        IsReturnTypeInferred = isReturnTypeInferred;
+        IsSignatureAvailable = isSignatureAvailable;
+
+        if (ParameterTypes.Count != ParameterNames.Count)
+        {
+            throw new ArgumentException(
+                "函数参数类型数量与参数名称数量不一致。");
+        }
+    }
+
+    public string Name { get; }
+
+    public int FunctionId { get; }
+
+    public SourceLocation Location { get; }
+
+    public TypeRef ReturnType { get; private set; }
+
+    public bool IsReturnTypeInferred { get; }
+
+    public bool IsSignatureAvailable { get; private set; }
+
+    public IReadOnlyList<TypeRef> ParameterTypes { get; }
+
+    public IReadOnlyList<string> ParameterNames { get; }
+
+    public FunctionDeclaration? Declaration { get; set; }
+
+    /// <summary>绑定后按槽顺序排列的参数符号。</summary>
+    public List<LocalVariableSymbol> Parameters { get; } = new();
+
+    /// <summary>绑定后按槽顺序排列的局部变量符号。</summary>
+    public List<LocalVariableSymbol> Locals { get; } = new();
+
+    public void SetInferredReturnType(TypeRef returnType)
+    {
+        if (!IsReturnTypeInferred)
+        {
+            throw new InvalidOperationException(
+                "只有省略返回类型的函数才能设置推导返回类型。");
+        }
+
+        ReturnType = returnType;
+        IsSignatureAvailable = true;
+    }
+
+    public void MarkSignatureAvailable()
+    {
+        IsSignatureAvailable = true;
+    }
+}

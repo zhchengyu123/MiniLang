@@ -1,0 +1,19 @@
+# MiniLang 文档
+
+本目录收录 MiniLang v2 的规范文档：
+
+| 文档 | 内容 |
+| --- | --- |
+| [language.md](language.md) | 源语言词法、语法、类型、函数、控制流、表达式、内置函数和运行时语义 |
+| [bytecode.md](bytecode.md) | `.mlbc` 版本 1 二进制格式、操作码、内置函数 ID 和调试段 |
+| [assembly.md](assembly.md) | `.mlasm` 文本格式、伪指令、标签、调试位置和规范输出 |
+| [cli.md](cli.md) | `minilang` 命令、选项、跟踪输出、退出码和文件编码 |
+
+相关入口：
+
+- [仓库 README](../README.md)：项目结构、构建、测试和快速开始；
+- [示例](../examples/README.md)：可执行的 `.ml` 与 `.mlasm` 示例；
+- [tests/MiniLang.Tests](../tests/MiniLang.Tests)：单元测试和端到端测试。
+
+当前实现的范围以本目录文档和测试为准。`eval` 与交互式 REPL 是后续可选
+扩展，不属于本次交付。

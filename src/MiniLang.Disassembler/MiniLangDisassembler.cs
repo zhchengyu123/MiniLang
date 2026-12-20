@@ -1,0 +1,369 @@
+using System.Globalization;
+using System.Text;
+using MiniLang.Core;
+using MiniLang.Core.Builtins;
+using MiniLang.Core.Bytecode;
+
+namespace MiniLang.Disassembler;
+
+/// <summary>
+/// 把字节码模块反汇编为规范的 .mlasm 文本。
+/// </summary>
+public static class MiniLangDisassembler
+{
+    /// <summary>
+    /// 输出规范 .mlasm 文本：UTF-8 文本内容（无 BOM）、LF 换行、
+    /// 无行尾空格，并在末尾保留一个换行。
+    /// </summary>
+    public static string Disassemble(BytecodeModule module)
+    {
+        ArgumentNullException.ThrowIfNull(module);
+        ModuleValidator.Validate(module);
+
+        var builder = new StringBuilder();
+
+        builder.Append(".precision ")
+            .Append(module.Precision.ToString(
+                CultureInfo.InvariantCulture))
+            .Append('\n');
+        builder.Append(".entry ")
+            .Append(module.Functions[module.EntryFunctionId].Name)
+            .Append('\n');
+
+        if (module.DebugInfo is not null)
+        {
+            for (int fileIndex = 0;
+                 fileIndex < module.DebugInfo.Files.Count;
+                 fileIndex++)
+            {
+                builder.Append(".file ")
+                    .Append(fileIndex.ToString(
+                        CultureInfo.InvariantCulture))
+                    .Append(' ')
+                    .Append(FormatStringLiteral(
+                        module.DebugInfo.Files[fileIndex]))
+                    .Append('\n');
+            }
+        }
+
+        if (module.Constants.Count > 0)
+        {
+            builder.Append('\n');
+
+            for (int constantIndex = 0;
+                 constantIndex < module.Constants.Count;
+                 constantIndex++)
+            {
+                Value value = module.Constants[constantIndex];
+                builder.Append(".const c")
+                    .Append(constantIndex.ToString(
+                        CultureInfo.InvariantCulture))
+                    .Append(": ")
+                    .Append(TypeRefInfo.ToKeyword(value.Type))
+                    .Append(" = ")
+                    .Append(FormatConstantValue(value))
+                    .Append('\n');
+            }
+        }
+
+        if (module.Globals.Count > 0)
+        {
+            builder.Append('\n');
+
+            foreach (GlobalInfo global in module.Globals)
+            {
+                builder.Append(".global ")
+                    .Append(global.Name)
+                    .Append(": ")
+                    .Append(TypeRefInfo.ToKeyword(global.Type))
+                    .Append('\n');
+            }
+        }
+
+        for (int functionIndex = 0;
+             functionIndex < module.Functions.Count;
+             functionIndex++)
+        {
+            builder.Append('\n');
+            AppendFunction(builder, module, functionIndex);
+        }
+
+        return builder.ToString();
+    }
+
+    private static void AppendFunction(
+        StringBuilder builder,
+        BytecodeModule module,
+        int functionIndex)
+    {
+        FunctionInfo function = module.Functions[functionIndex];
+
+        builder.Append(".func ")
+            .Append(function.Name)
+            .Append('(');
+
+        for (int parameterIndex = 0;
+             parameterIndex < function.ParameterCount;
+             parameterIndex++)
+        {
+            if (parameterIndex > 0)
+            {
+                builder.Append(", ");
+            }
+
+            builder.Append(function.ParameterNames[parameterIndex])
+                .Append(": ")
+                .Append(TypeRefInfo.ToKeyword(
+                    function.ParameterTypes[parameterIndex]));
+        }
+
+        builder.Append(") -> ")
+            .Append(TypeRefInfo.ToKeyword(function.ReturnType))
+            .Append('\n');
+
+        for (int localIndex = 0;
+             localIndex < function.LocalCount;
+             localIndex++)
+        {
+            builder.Append("    .local ")
+                .Append(function.LocalNames[localIndex])
+                .Append(": ")
+                .Append(TypeRefInfo.ToKeyword(
+                    function.LocalTypes[localIndex]))
+                .Append('\n');
+        }
+
+        string[] slotNames = BuildSlotNames(function);
+        Dictionary<int, string> labels = BuildLabels(function);
+        Dictionary<int, DebugSpan>? debugSpans =
+            BuildDebugSpanMap(module, functionIndex);
+
+        for (int instructionIndex = 0;
+             instructionIndex < function.Instructions.Count;
+             instructionIndex++)
+        {
+            if (labels.TryGetValue(
+                    instructionIndex,
+                    out string? labelName))
+            {
+                builder.Append(labelName).Append(":\n");
+            }
+
+            if (debugSpans is not null &&
+                debugSpans.TryGetValue(
+                    instructionIndex,
+                    out DebugSpan span))
+            {
+                builder.Append("    .loc ")
+                    .Append(span.FileId.ToString(
+                        CultureInfo.InvariantCulture))
+                    .Append(' ')
+                    .Append(span.Line.ToString(
+                        CultureInfo.InvariantCulture))
+                    .Append(' ')
+                    .Append(span.Column.ToString(
+                        CultureInfo.InvariantCulture))
+                    .Append(' ')
+                    .Append(span.Offset.ToString(
+                        CultureInfo.InvariantCulture))
+                    .Append('\n');
+            }
+
+            builder.Append("    ")
+                .Append(FormatInstruction(
+                    module,
+                    function,
+                    function.Instructions[instructionIndex],
+                    slotNames,
+                    labels))
+                .Append('\n');
+        }
+
+        builder.Append(".endfunc\n");
+    }
+
+    private static string[] BuildSlotNames(FunctionInfo function)
+    {
+        var slotNames = new string[function.SlotCount];
+
+        for (int parameterIndex = 0;
+             parameterIndex < function.ParameterCount;
+             parameterIndex++)
+        {
+            slotNames[parameterIndex] =
+                function.ParameterNames[parameterIndex];
+        }
+
+        for (int localIndex = 0;
+             localIndex < function.LocalCount;
+             localIndex++)
+        {
+            slotNames[function.ParameterCount + localIndex] =
+                function.LocalNames[localIndex];
+        }
+
+        return slotNames;
+    }
+
+    private static Dictionary<int, string> BuildLabels(
+        FunctionInfo function)
+    {
+        var targets = new SortedSet<int>();
+
+        foreach (Instruction instruction in function.Instructions)
+        {
+            if (instruction.Code is OpCode.Jump or
+                OpCode.JumpIfFalse)
+            {
+                targets.Add(instruction.Operand1);
+            }
+        }
+
+        var labels = new Dictionary<int, string>();
+        int labelIndex = 0;
+
+        foreach (int target in targets)
+        {
+            labels.Add(target, "L" + labelIndex);
+            labelIndex++;
+        }
+
+        return labels;
+    }
+
+    private static Dictionary<int, DebugSpan>? BuildDebugSpanMap(
+        BytecodeModule module,
+        int functionIndex)
+    {
+        if (module.DebugInfo is null)
+        {
+            return null;
+        }
+
+        var map = new Dictionary<int, DebugSpan>();
+
+        foreach (DebugSpan span in
+                 module.DebugInfo.FunctionSpans[functionIndex])
+        {
+            map.Add(span.InstructionIndex, span);
+        }
+
+        return map;
+    }
+
+    private static string FormatInstruction(
+        BytecodeModule module,
+        FunctionInfo function,
+        Instruction instruction,
+        string[] slotNames,
+        Dictionary<int, string> labels)
+    {
+        string mnemonic = OpCodeInfo.GetMnemonic(instruction.Code);
+
+        return instruction.Code switch
+        {
+            OpCode.Push =>
+                mnemonic + " c" +
+                instruction.Operand1.ToString(
+                    CultureInfo.InvariantCulture),
+
+            OpCode.LoadLocal =>
+                mnemonic + " " + slotNames[instruction.Operand1],
+
+            OpCode.StoreLocal =>
+                mnemonic + " " + slotNames[instruction.Operand1],
+
+            OpCode.LoadGlobal =>
+                mnemonic + " " +
+                module.Globals[instruction.Operand1].Name,
+
+            OpCode.StoreGlobal =>
+                mnemonic + " " +
+                module.Globals[instruction.Operand1].Name,
+
+            OpCode.InitGlobal =>
+                mnemonic + " " +
+                module.Globals[instruction.Operand1].Name,
+
+            OpCode.Jump =>
+                mnemonic + " " + labels[instruction.Operand1],
+
+            OpCode.JumpIfFalse =>
+                mnemonic + " " + labels[instruction.Operand1],
+
+            OpCode.Call =>
+                mnemonic + " " +
+                module.Functions[instruction.Operand1].Name +
+                ", " +
+                instruction.Operand2.ToString(
+                    CultureInfo.InvariantCulture),
+
+            OpCode.CallBuiltin =>
+                mnemonic + " " +
+                BuiltinCatalog.GetById(
+                    (BuiltinId)instruction.Operand1).Symbol +
+                ", " +
+                instruction.Operand2.ToString(
+                    CultureInfo.InvariantCulture),
+
+            _ => mnemonic
+        };
+    }
+
+    private static string FormatConstantValue(Value value)
+    {
+        return value.Type switch
+        {
+            TypeRef.Int => value.AsInt().ToString(
+                CultureInfo.InvariantCulture),
+            TypeRef.Real => value.AsReal().ToString(),
+            TypeRef.Bool => value.AsBool() ? "true" : "false",
+            TypeRef.String => FormatStringLiteral(
+                value.AsString()),
+            _ => throw new InvalidOperationException(
+                "常量值类型无效。")
+        };
+    }
+
+    /// <summary>
+    /// 规范字符串字面量：可打印 ASCII 原样输出；双引号和反斜杠
+    /// 用短转义；其余字符用大写十六进制 \uXXXX。
+    /// </summary>
+    private static string FormatStringLiteral(string value)
+    {
+        var builder = new StringBuilder(value.Length + 2);
+        builder.Append('"');
+
+        foreach (char character in value)
+        {
+            switch (character)
+            {
+                case '"':
+                    builder.Append("\\\"");
+                    break;
+
+                case '\\':
+                    builder.Append("\\\\");
+                    break;
+
+                default:
+                    if (character >= 0x20 && character <= 0x7E)
+                    {
+                        builder.Append(character);
+                    }
+                    else
+                    {
+                        builder.Append("\\u")
+                            .Append(((int)character).ToString(
+                                "X4",
+                                CultureInfo.InvariantCulture));
+                    }
+
+                    break;
+            }
+        }
+
+        builder.Append('"');
+        return builder.ToString();
+    }
+}

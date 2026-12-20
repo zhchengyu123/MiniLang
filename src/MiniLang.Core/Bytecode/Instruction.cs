@@ -1,0 +1,34 @@
+namespace MiniLang.Core.Bytecode;
+
+/// <summary>
+/// 一条字节码指令。
+///
+/// Operand1、Operand2 的含义由 OpCode 决定：
+/// - push：常量索引；
+/// - load_local/store_local：局部变量槽；
+/// - load_global/store_global/init_global：全局变量槽；
+/// - jump/jump_if_false：目标指令索引；
+/// - call：函数索引、实参数量；
+/// - call_builtin：内置函数 ID、实参数量；
+/// - 其余指令：没有操作数，两个字段必须为 0。
+/// </summary>
+public readonly record struct Instruction(
+    OpCode Code,
+    int Operand1 = 0,
+    int Operand2 = 0)
+{
+    public override string ToString()
+    {
+        if (!OpCodeInfo.TryGetDefinition(Code, out OpCodeDefinition definition))
+        {
+            return "opcode_" + (byte)Code;
+        }
+
+        return definition.OperandCount switch
+        {
+            0 => definition.Mnemonic,
+            1 => definition.Mnemonic + " " + Operand1,
+            _ => definition.Mnemonic + " " + Operand1 + ", " + Operand2
+        };
+    }
+}

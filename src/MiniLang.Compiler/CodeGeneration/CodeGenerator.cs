@@ -1,0 +1,969 @@
+using System.Numerics;
+using MiniLang.Core;
+using MiniLang.Core.Builtins;
+using MiniLang.Core.Bytecode;
+using MiniLang.Compiler.Semantics;
+using MiniLang.Compiler.Syntax;
+using MiniLang.Numerics;
+
+namespace MiniLang.Compiler.CodeGeneration;
+
+/// <summary>
+/// 根据 Binder 注解生成字节码模块。
+///
+/// 每个函数在源码控制流结束处都会生成一个不可达的兜底返回：
+/// - void 函数：return_void；
+/// - 非 void 函数：压入该类型的默认值并 return。
+///
+/// 该兜底保证指向函数尾部的跳转目标仍然落在有效指令上；
+/// 语义分析已经保证非 void 函数的所有可达路径都会执行源码中的 return。
+/// </summary>
+internal sealed class CodeGenerator
+{
+    private readonly Binder _binder;
+    private readonly CompileOptions _options;
+    private readonly ConstantPool _constants = new();
+    private FunctionCodeBuilder? _currentFunction;
+    private Stack<LoopContext> _loopStack = new();
+
+    public CodeGenerator(Binder binder, CompileOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(binder);
+        ArgumentNullException.ThrowIfNull(options);
+
+        _binder = binder;
+        _options = options;
+    }
+
+    public BytecodeModule Generate()
+    {
+        bool includeDebugInfo = _options.IncludeDebugInfo;
+        string filePath = string.IsNullOrEmpty(_options.FilePath)
+            ? "<source>"
+            : _options.FilePath;
+
+        var functions = new List<FunctionInfo>();
+        var functionSpans = new List<IReadOnlyList<DebugSpan>>();
+
+        FunctionCodeResult entry = GenerateFunctionCode(
+            _binder.EntryFunction,
+            includeDebugInfo,
+            isEntryFunction: true);
+
+        functions.Add(entry.Function);
+        functionSpans.Add(entry.Spans);
+
+        for (int index = 1; index < _binder.Functions.Count; index++)
+        {
+            FunctionCodeResult result = GenerateFunctionCode(
+                _binder.Functions[index],
+                includeDebugInfo,
+                isEntryFunction: false);
+
+            functions.Add(result.Function);
+            functionSpans.Add(result.Spans);
+        }
+
+        DebugInfo? debugInfo = includeDebugInfo
+            ? new DebugInfo(new[] { filePath }, functionSpans)
+            : null;
+
+        GlobalInfo[] globals = _binder.Globals
+            .Select(global => new GlobalInfo(global.Name, global.Type))
+            .ToArray();
+
+        var module = new BytecodeModule(
+            _options.Precision,
+            0,
+            _constants.Values,
+            globals,
+            functions,
+            debugInfo);
+
+        ModuleValidator.Validate(module);
+        return module;
+    }
+
+    private FunctionCodeResult GenerateFunctionCode(
+        FunctionSymbol symbol,
+        bool includeDebugInfo,
+        bool isEntryFunction)
+    {
+        var builder = new FunctionCodeBuilder(symbol, includeDebugInfo);
+        _currentFunction = builder;
+        _loopStack = new Stack<LoopContext>();
+
+        try
+        {
+            if (isEntryFunction)
+            {
+                GenerateTopLevelCode();
+            }
+            else
+            {
+                FunctionDeclaration declaration =
+                    symbol.Declaration ??
+                    throw new InvalidOperationException(
+                        "用户函数缺少函数声明节点。");
+
+                GenerateStatement(declaration.Body);
+            }
+
+            AppendReturnFallback(symbol, isEntryFunction);
+            builder.ResolveJumps();
+
+            FunctionInfo function = CreateFunctionInfo(
+                symbol,
+                builder.Instructions);
+
+            return new FunctionCodeResult(
+                function,
+                builder.Spans.ToArray());
+        }
+        finally
+        {
+            _currentFunction = null;
+            _loopStack = new Stack<LoopContext>();
+        }
+    }
+
+    private void GenerateTopLevelCode()
+    {
+        foreach (TopLevelItem item in _binder.Unit.Items)
+        {
+            switch (item)
+            {
+                case FunctionDeclaration:
+                    break;
+
+                case GlobalVariableDeclaration global:
+                    GenerateGlobalVariable(global);
+                    break;
+
+                case TopLevelStatementItem statement:
+                    GenerateStatement(statement.Statement);
+                    break;
+
+                default:
+                    throw new InvalidOperationException(
+                        "未知的顶层语法节点。");
+            }
+        }
+    }
+
+    private void GenerateGlobalVariable(
+        GlobalVariableDeclaration declaration)
+    {
+        GlobalVariableSymbol symbol =
+            declaration.Symbol ??
+            throw new InvalidOperationException(
+                "全局变量缺少符号绑定。");
+
+        VariableDeclarationSyntax syntax = declaration.Declaration;
+        GenerateExpression(syntax.Initializer);
+        EmitConversion(
+            syntax.Initializer.Type,
+            symbol.Type,
+            syntax.Initializer.Location);
+
+        _currentFunction!.Emit(
+            OpCode.InitGlobal,
+            declaration.Location,
+            symbol.Slot);
+    }
+
+    private void AppendReturnFallback(
+        FunctionSymbol symbol,
+        bool isEntryFunction)
+    {
+        FunctionCodeBuilder builder = _currentFunction!;
+        SourceLocation location = isEntryFunction
+            ? _binder.Unit.EndLocation
+            : symbol.Location;
+
+        if (symbol.ReturnType == TypeRef.Void)
+        {
+            builder.Emit(OpCode.ReturnVoid, location);
+            return;
+        }
+
+        int constantIndex = _constants.Add(
+            DefaultValue(symbol.ReturnType));
+
+        builder.Emit(OpCode.Push, location, constantIndex);
+        builder.Emit(OpCode.Return, location);
+    }
+
+    private static Value DefaultValue(TypeRef type)
+    {
+        return type switch
+        {
+            TypeRef.Int => Value.FromInt(BigInteger.Zero),
+            TypeRef.Real => Value.FromReal(BigReal.Zero),
+            TypeRef.Bool => Value.FromBool(false),
+            TypeRef.String => Value.FromString(string.Empty),
+            _ => throw new InvalidOperationException(
+                "非 void 函数返回类型无效。")
+        };
+    }
+
+    private static FunctionInfo CreateFunctionInfo(
+        FunctionSymbol symbol,
+        IReadOnlyList<Instruction> instructions)
+    {
+        TypeRef[] parameterTypes =
+            new TypeRef[symbol.Parameters.Count];
+        string[] parameterNames =
+            new string[symbol.Parameters.Count];
+
+        for (int index = 0; index < symbol.Parameters.Count; index++)
+        {
+            LocalVariableSymbol parameter = symbol.Parameters[index];
+            parameterTypes[index] = parameter.Type;
+            parameterNames[index] = parameter.SlotName;
+        }
+
+        TypeRef[] localTypes = new TypeRef[symbol.Locals.Count];
+        string[] localNames = new string[symbol.Locals.Count];
+
+        for (int index = 0; index < symbol.Locals.Count; index++)
+        {
+            LocalVariableSymbol local = symbol.Locals[index];
+            localTypes[index] = local.Type;
+            localNames[index] = local.SlotName;
+        }
+
+        return new FunctionInfo(
+            symbol.Name,
+            symbol.ReturnType,
+            parameterTypes,
+            parameterNames,
+            localTypes,
+            localNames,
+            instructions);
+    }
+
+    private void GenerateStatement(Statement statement)
+    {
+        switch (statement)
+        {
+            case BlockStatement block:
+                foreach (Statement child in block.Statements)
+                {
+                    GenerateStatement(child);
+                }
+
+                break;
+
+            case VariableDeclarationStatement variable:
+                GenerateVariableDeclaration(variable);
+                break;
+
+            case EmptyStatement:
+                break;
+
+            case IfStatement ifStatement:
+                GenerateIfStatement(ifStatement);
+                break;
+
+            case WhileStatement whileStatement:
+                GenerateWhileStatement(whileStatement);
+                break;
+
+            case ForStatement forStatement:
+                GenerateForStatement(forStatement);
+                break;
+
+            case ReturnStatement returnStatement:
+                GenerateReturnStatement(returnStatement);
+                break;
+
+            case BreakStatement breakStatement:
+                _currentFunction!.EmitJump(
+                    OpCode.Jump,
+                    _loopStack.Peek().BreakLabel,
+                    breakStatement.Location);
+                break;
+
+            case ContinueStatement continueStatement:
+                _currentFunction!.EmitJump(
+                    OpCode.Jump,
+                    _loopStack.Peek().ContinueLabel,
+                    continueStatement.Location);
+                break;
+
+            case AssignmentStatement assignment:
+                GenerateAssignmentStatement(assignment);
+                break;
+
+            case ExpressionStatement expressionStatement:
+                GenerateExpression(expressionStatement.Expression);
+
+                if (expressionStatement.Expression.Type != TypeRef.Void)
+                {
+                    _currentFunction!.Emit(
+                        OpCode.Pop,
+                        expressionStatement.Location);
+                }
+
+                break;
+
+            default:
+                throw new InvalidOperationException(
+                    "未知的语句节点。");
+        }
+    }
+
+    private void GenerateVariableDeclaration(
+        VariableDeclarationStatement statement)
+    {
+        LocalVariableSymbol symbol =
+            statement.Symbol ??
+            throw new InvalidOperationException(
+                "局部变量缺少符号绑定。");
+
+        VariableDeclarationSyntax syntax = statement.Declaration;
+        GenerateExpression(syntax.Initializer);
+        EmitConversion(
+            syntax.Initializer.Type,
+            symbol.Type,
+            syntax.Initializer.Location);
+
+        _currentFunction!.Emit(
+            OpCode.StoreLocal,
+            statement.Location,
+            symbol.Slot);
+    }
+
+    private void GenerateIfStatement(IfStatement statement)
+    {
+        GenerateExpression(statement.Condition);
+
+        if (statement.ElseStatement is null)
+        {
+            var endLabel = new Label();
+            _currentFunction!.EmitJumpIfFalse(
+                endLabel,
+                statement.Condition.Location);
+
+            GenerateStatement(statement.ThenStatement);
+            _currentFunction.Mark(endLabel);
+            return;
+        }
+
+        var elseLabel = new Label();
+        var endLabelWithElse = new Label();
+
+        _currentFunction!.EmitJumpIfFalse(
+            elseLabel,
+            statement.Condition.Location);
+
+        GenerateStatement(statement.ThenStatement);
+        _currentFunction.EmitJump(
+            OpCode.Jump,
+            endLabelWithElse,
+            statement.Location);
+
+        _currentFunction.Mark(elseLabel);
+        GenerateStatement(statement.ElseStatement);
+        _currentFunction.Mark(endLabelWithElse);
+    }
+
+    private void GenerateWhileStatement(WhileStatement statement)
+    {
+        var conditionLabel = new Label();
+        var endLabel = new Label();
+
+        _currentFunction!.Mark(conditionLabel);
+        GenerateExpression(statement.Condition);
+        _currentFunction.EmitJumpIfFalse(
+            endLabel,
+            statement.Condition.Location);
+
+        _loopStack.Push(new LoopContext(endLabel, conditionLabel));
+        try
+        {
+            GenerateStatement(statement.Body);
+        }
+        finally
+        {
+            _loopStack.Pop();
+        }
+
+        _currentFunction.EmitJump(
+            OpCode.Jump,
+            conditionLabel,
+            statement.Location);
+        _currentFunction.Mark(endLabel);
+    }
+
+    private void GenerateForStatement(ForStatement statement)
+    {
+        if (statement.Initializer is not null)
+        {
+            GenerateStatement(statement.Initializer);
+        }
+
+        var conditionLabel = new Label();
+        var updateLabel = new Label();
+        var endLabel = new Label();
+
+        _currentFunction!.Mark(conditionLabel);
+
+        if (statement.Condition is not null)
+        {
+            GenerateExpression(statement.Condition);
+            _currentFunction.EmitJumpIfFalse(
+                endLabel,
+                statement.Condition.Location);
+        }
+
+        _loopStack.Push(new LoopContext(endLabel, updateLabel));
+        try
+        {
+            GenerateStatement(statement.Body);
+        }
+        finally
+        {
+            _loopStack.Pop();
+        }
+
+        _currentFunction.Mark(updateLabel);
+
+        if (statement.Update is not null)
+        {
+            GenerateStatement(statement.Update);
+        }
+
+        _currentFunction.EmitJump(
+            OpCode.Jump,
+            conditionLabel,
+            statement.Location);
+        _currentFunction.Mark(endLabel);
+    }
+
+    private void GenerateReturnStatement(ReturnStatement statement)
+    {
+        if (statement.Value is null)
+        {
+            _currentFunction!.Emit(
+                OpCode.ReturnVoid,
+                statement.Location);
+            return;
+        }
+
+        GenerateExpression(statement.Value);
+        EmitConversion(
+            statement.Value.Type,
+            _currentFunction!.Symbol.ReturnType,
+            statement.Value.Location);
+
+        _currentFunction.Emit(
+            OpCode.Return,
+            statement.Location);
+    }
+
+    private void GenerateAssignmentStatement(
+        AssignmentStatement statement)
+    {
+        VariableSymbol target =
+            statement.Target ??
+            throw new InvalidOperationException(
+                "赋值语句缺少目标符号。");
+
+        GenerateExpression(statement.Value);
+        EmitConversion(
+            statement.Value.Type,
+            target.Type,
+            statement.Value.Location);
+
+        switch (target)
+        {
+            case LocalVariableSymbol local:
+                _currentFunction!.Emit(
+                    OpCode.StoreLocal,
+                    statement.Location,
+                    local.Slot);
+                break;
+
+            case GlobalVariableSymbol global:
+                _currentFunction!.Emit(
+                    OpCode.StoreGlobal,
+                    statement.Location,
+                    global.Slot);
+                break;
+
+            default:
+                throw new InvalidOperationException(
+                    "未知的变量符号类型。");
+        }
+    }
+
+    private void GenerateExpression(Expression expression)
+    {
+        switch (expression)
+        {
+            case IntLiteralExpression integer:
+                EmitPushConstant(
+                    Value.FromInt(integer.Value),
+                    integer.Location);
+                break;
+
+            case RealLiteralExpression real:
+                EmitPushConstant(
+                    Value.FromReal(
+                        real.Value ??
+                        throw new InvalidOperationException(
+                            "实数常量没有绑定值。")),
+                    real.Location);
+                break;
+
+            case BoolLiteralExpression boolean:
+                EmitPushConstant(
+                    Value.FromBool(boolean.Value),
+                    boolean.Location);
+                break;
+
+            case StringLiteralExpression text:
+                EmitPushConstant(
+                    Value.FromString(text.Value),
+                    text.Location);
+                break;
+
+            case IdentifierExpression identifier:
+                GenerateIdentifierExpression(identifier);
+                break;
+
+            case UnaryExpression unary:
+                GenerateUnaryExpression(unary);
+                break;
+
+            case BinaryExpression binary:
+                GenerateBinaryExpression(binary);
+                break;
+
+            case CallExpression call:
+                GenerateCallExpression(call);
+                break;
+
+            default:
+                throw new InvalidOperationException(
+                    "未知的表达式节点。");
+        }
+    }
+
+    private void GenerateIdentifierExpression(
+        IdentifierExpression expression)
+    {
+        VariableSymbol symbol =
+            expression.Symbol ??
+            throw new InvalidOperationException(
+                "标识符没有绑定变量符号。");
+
+        switch (symbol)
+        {
+            case LocalVariableSymbol local:
+                _currentFunction!.Emit(
+                    OpCode.LoadLocal,
+                    expression.Location,
+                    local.Slot);
+                break;
+
+            case GlobalVariableSymbol global:
+                _currentFunction!.Emit(
+                    OpCode.LoadGlobal,
+                    expression.Location,
+                    global.Slot);
+                break;
+
+            default:
+                throw new InvalidOperationException(
+                    "未知的变量符号类型。");
+        }
+    }
+
+    private void GenerateUnaryExpression(UnaryExpression expression)
+    {
+        GenerateExpression(expression.Operand);
+
+        _currentFunction!.Emit(
+            expression.Operator == UnaryOperator.Negate
+                ? OpCode.Neg
+                : OpCode.Not,
+            expression.Location);
+    }
+
+    private void GenerateBinaryExpression(BinaryExpression expression)
+    {
+        if (expression.Operator == BinaryOperator.LogicalAnd)
+        {
+            GenerateLogicalAnd(expression);
+            return;
+        }
+
+        if (expression.Operator == BinaryOperator.LogicalOr)
+        {
+            GenerateLogicalOr(expression);
+            return;
+        }
+
+        TypeRef? conversionTarget = null;
+
+        switch (expression.Operator)
+        {
+            case BinaryOperator.Add:
+            case BinaryOperator.Subtract:
+            case BinaryOperator.Multiply:
+            case BinaryOperator.Divide:
+                conversionTarget = expression.Type;
+                break;
+
+            case BinaryOperator.Equal:
+            case BinaryOperator.NotEqual:
+            case BinaryOperator.Less:
+            case BinaryOperator.LessOrEqual:
+            case BinaryOperator.Greater:
+            case BinaryOperator.GreaterOrEqual:
+                if (IsNumeric(expression.Left.Type) &&
+                    IsNumeric(expression.Right.Type))
+                {
+                    conversionTarget =
+                        expression.Left.Type == TypeRef.Real ||
+                        expression.Right.Type == TypeRef.Real
+                            ? TypeRef.Real
+                            : TypeRef.Int;
+                }
+
+                break;
+        }
+
+        GenerateExpression(expression.Left);
+
+        if (conversionTarget == TypeRef.Real &&
+            expression.Left.Type == TypeRef.Int)
+        {
+            _currentFunction!.Emit(
+                OpCode.IntToReal,
+                expression.Left.Location);
+        }
+
+        GenerateExpression(expression.Right);
+
+        if (conversionTarget == TypeRef.Real &&
+            expression.Right.Type == TypeRef.Int)
+        {
+            _currentFunction!.Emit(
+                OpCode.IntToReal,
+                expression.Right.Location);
+        }
+
+        _currentFunction!.Emit(
+            GetBinaryOpCode(expression.Operator),
+            expression.OperatorLocation);
+    }
+
+    private void GenerateLogicalAnd(BinaryExpression expression)
+    {
+        GenerateExpression(expression.Left);
+
+        var falseLabel = new Label();
+        var endLabel = new Label();
+
+        _currentFunction!.EmitJumpIfFalse(
+            falseLabel,
+            expression.OperatorLocation);
+
+        GenerateExpression(expression.Right);
+        _currentFunction.EmitJump(
+            OpCode.Jump,
+            endLabel,
+            expression.OperatorLocation);
+
+        _currentFunction.Mark(falseLabel);
+        EmitPushConstant(
+            Value.FromBool(false),
+            expression.OperatorLocation);
+        _currentFunction.Mark(endLabel);
+    }
+
+    private void GenerateLogicalOr(BinaryExpression expression)
+    {
+        GenerateExpression(expression.Left);
+
+        var rightLabel = new Label();
+        var endLabel = new Label();
+
+        _currentFunction!.EmitJumpIfFalse(
+            rightLabel,
+            expression.OperatorLocation);
+
+        EmitPushConstant(
+            Value.FromBool(true),
+            expression.OperatorLocation);
+        _currentFunction.EmitJump(
+            OpCode.Jump,
+            endLabel,
+            expression.OperatorLocation);
+
+        _currentFunction.Mark(rightLabel);
+        GenerateExpression(expression.Right);
+        _currentFunction.Mark(endLabel);
+    }
+
+    private void GenerateCallExpression(CallExpression expression)
+    {
+        IReadOnlyList<TypeRef> parameterTypes;
+        FunctionSymbol? userFunction = expression.UserFunction;
+        BuiltinDescriptor? builtin = expression.Builtin;
+
+        if (userFunction is not null)
+        {
+            parameterTypes = userFunction.ParameterTypes;
+        }
+        else if (builtin is not null)
+        {
+            parameterTypes = builtin.ParameterTypes;
+        }
+        else
+        {
+            throw new InvalidOperationException(
+                "函数调用没有绑定目标。");
+        }
+
+        if (expression.Arguments.Count != parameterTypes.Count)
+        {
+            throw new InvalidOperationException(
+                "函数调用实参数量与绑定后的形参数量不一致。");
+        }
+
+        for (int index = 0;
+             index < expression.Arguments.Count;
+             index++)
+        {
+            Expression argument = expression.Arguments[index];
+            GenerateExpression(argument);
+            EmitConversion(
+                argument.Type,
+                parameterTypes[index],
+                argument.Location);
+        }
+
+        if (userFunction is not null)
+        {
+            _currentFunction!.Emit(
+                OpCode.Call,
+                expression.Location,
+                userFunction.FunctionId,
+                userFunction.ParameterTypes.Count);
+        }
+        else
+        {
+            _currentFunction!.Emit(
+                OpCode.CallBuiltin,
+                expression.Location,
+                (int)builtin!.Id,
+                builtin.Arity);
+        }
+    }
+
+    private void EmitPushConstant(
+        Value value,
+        SourceLocation location)
+    {
+        int constantIndex = _constants.Add(value);
+        _currentFunction!.Emit(
+            OpCode.Push,
+            location,
+            constantIndex);
+    }
+
+    private void EmitConversion(
+        TypeRef from,
+        TypeRef to,
+        SourceLocation location)
+    {
+        if (from == to)
+        {
+            return;
+        }
+
+        if (from == TypeRef.Int && to == TypeRef.Real)
+        {
+            _currentFunction!.Emit(OpCode.IntToReal, location);
+            return;
+        }
+
+        throw new InvalidOperationException(
+            "无法生成不允许的隐式转换：" + from + " -> " + to + "。");
+    }
+
+    private static bool IsNumeric(TypeRef type)
+    {
+        return type == TypeRef.Int || type == TypeRef.Real;
+    }
+
+    private static OpCode GetBinaryOpCode(BinaryOperator @operator)
+    {
+        return @operator switch
+        {
+            BinaryOperator.Add => OpCode.Add,
+            BinaryOperator.Subtract => OpCode.Sub,
+            BinaryOperator.Multiply => OpCode.Mul,
+            BinaryOperator.Divide => OpCode.Div,
+            BinaryOperator.Modulo => OpCode.Mod,
+            BinaryOperator.Power => OpCode.Pow,
+            BinaryOperator.Equal => OpCode.Eq,
+            BinaryOperator.NotEqual => OpCode.Ne,
+            BinaryOperator.Less => OpCode.Lt,
+            BinaryOperator.LessOrEqual => OpCode.Le,
+            BinaryOperator.Greater => OpCode.Gt,
+            BinaryOperator.GreaterOrEqual => OpCode.Ge,
+            _ => throw new InvalidOperationException(
+                "逻辑运算符不应作为普通二元运算生成。")
+        };
+    }
+
+    private sealed record FunctionCodeResult(
+        FunctionInfo Function,
+        IReadOnlyList<DebugSpan> Spans);
+
+    private sealed class LoopContext
+    {
+        public LoopContext(Label breakLabel, Label continueLabel)
+        {
+            BreakLabel = breakLabel;
+            ContinueLabel = continueLabel;
+        }
+
+        public Label BreakLabel { get; }
+
+        public Label ContinueLabel { get; }
+    }
+
+    private sealed class Label
+    {
+        public int? Index { get; set; }
+    }
+
+    private sealed class ConstantPool
+    {
+        private readonly List<Value> _values = new();
+        private readonly Dictionary<Value, int> _indices = new();
+
+        public IReadOnlyList<Value> Values => _values;
+
+        public int Add(Value value)
+        {
+            if (_indices.TryGetValue(value, out int existingIndex))
+            {
+                return existingIndex;
+            }
+
+            int index = _values.Count;
+            _values.Add(value);
+            _indices.Add(value, index);
+            return index;
+        }
+    }
+
+    private sealed class FunctionCodeBuilder
+    {
+        private readonly bool _includeDebugInfo;
+        private readonly List<(int InstructionIndex, Label Label)> _jumpFixups =
+            new();
+
+        public FunctionCodeBuilder(
+            FunctionSymbol symbol,
+            bool includeDebugInfo)
+        {
+            Symbol = symbol;
+            _includeDebugInfo = includeDebugInfo;
+        }
+
+        public FunctionSymbol Symbol { get; }
+
+        public List<Instruction> Instructions { get; } = new();
+
+        public List<DebugSpan> Spans { get; } = new();
+
+        public int Emit(
+            OpCode code,
+            SourceLocation location,
+            int operand1 = 0,
+            int operand2 = 0)
+        {
+            int index = Instructions.Count;
+            Instructions.Add(new Instruction(code, operand1, operand2));
+
+            if (_includeDebugInfo)
+            {
+                Spans.Add(new DebugSpan(
+                    index,
+                    0,
+                    location.Line,
+                    location.Column,
+                    location.Offset));
+            }
+
+            return index;
+        }
+
+        public void EmitJump(
+            OpCode code,
+            Label target,
+            SourceLocation location)
+        {
+            if (code != OpCode.Jump &&
+                code != OpCode.JumpIfFalse)
+            {
+                throw new ArgumentException(
+                    "跳转辅助方法只接受 jump 或 jump_if_false。",
+                    nameof(code));
+            }
+
+            ArgumentNullException.ThrowIfNull(target);
+            int instructionIndex = Emit(code, location);
+            _jumpFixups.Add((instructionIndex, target));
+        }
+
+        public void EmitJumpIfFalse(
+            Label target,
+            SourceLocation location)
+        {
+            EmitJump(OpCode.JumpIfFalse, target, location);
+        }
+
+        public void Mark(Label label)
+        {
+            ArgumentNullException.ThrowIfNull(label);
+
+            if (label.Index is not null)
+            {
+                throw new InvalidOperationException(
+                    "同一个跳转标签被标记了两次。");
+            }
+
+            label.Index = Instructions.Count;
+        }
+
+        public void ResolveJumps()
+        {
+            foreach ((int instructionIndex, Label label) in _jumpFixups)
+            {
+                if (label.Index is null ||
+                    label.Index < 0 ||
+                    label.Index >= Instructions.Count)
+                {
+                    throw new InvalidOperationException(
+                        "存在未解析或越界的跳转标签。");
+                }
+
+                Instruction instruction = Instructions[instructionIndex];
+                Instructions[instructionIndex] = instruction with
+                {
+                    Operand1 = label.Index.Value
+                };
+            }
+        }
+    }
+}

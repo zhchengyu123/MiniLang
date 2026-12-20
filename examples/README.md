@@ -1,0 +1,76 @@
+# MiniLang 示例
+
+先构建项目：
+
+```powershell
+dotnet build MiniLang.slnx
+```
+
+然后在仓库根目录运行示例（也可以直接运行
+`src/MiniLang.Cli/bin/Debug/net10.0/minilang.exe`）：
+
+```powershell
+dotnet run --project src/MiniLang.Cli -- run examples/hello.ml
+dotnet run --project src/MiniLang.Cli -- run examples/fib.ml
+dotnet run --project src/MiniLang.Cli -- run examples/numbers.ml
+dotnet run --project src/MiniLang.Cli -- run examples/control.ml
+```
+
+`hello.ml` 输出：
+
+```text
+Hello, MiniLang!
+true
+3.14159
+```
+
+`fib.ml` 输出：
+
+```text
+55
+```
+
+`numbers.ml` 的输出：
+
+```text
+1267650600228229401496703205376
+1267650600228229401496703205377
+0.3
+0.25
+3.0
+2
+7
+```
+
+`control.ml` 输出：
+
+```text
+16
+3
+2
+1
+```
+
+汇编示例：
+
+```powershell
+dotnet run --project src/MiniLang.Cli -- asm examples/countdown.mlasm -o examples/countdown.mlbc
+dotnet run --project src/MiniLang.Cli -- exec examples/countdown.mlbc
+```
+
+`countdown.mlasm` 输出：
+
+```text
+3
+2
+1
+```
+
+也可以把 `.ml` 编译为 `.mlbc`，再反汇编为规范的 `.mlasm`：
+
+```powershell
+dotnet run --project src/MiniLang.Cli -- compile examples/fib.ml -o examples/fib.mlbc
+dotnet run --project src/MiniLang.Cli -- disasm examples/fib.mlbc -o examples/fib.mlasm
+```
+
+更多格式和语义说明见 [docs/README.md](../docs/README.md)。
