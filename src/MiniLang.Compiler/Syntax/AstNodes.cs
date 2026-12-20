@@ -309,6 +309,25 @@ internal sealed class AssignmentStatement : Statement
     public VariableSymbol? Target { get; set; }
 }
 
+internal sealed class IndexAssignmentStatement : Statement
+{
+    public IndexAssignmentStatement(
+        SourceLocation location,
+        IndexExpression target,
+        Expression value)
+        : base(location)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        ArgumentNullException.ThrowIfNull(value);
+        Target = target;
+        Value = value;
+    }
+
+    public IndexExpression Target { get; }
+
+    public Expression Value { get; }
+}
+
 internal sealed class ExpressionStatement : Statement
 {
     public ExpressionStatement(Expression expression)
@@ -497,4 +516,58 @@ internal sealed class CallExpression : Expression
     public FunctionSymbol? UserFunction { get; set; }
 
     public BuiltinDescriptor? Builtin { get; set; }
+
+    public ArrayIntrinsic? Intrinsic { get; set; }
+}
+
+internal sealed class ArrayLiteralExpression : Expression
+{
+    public ArrayLiteralExpression(
+        SourceLocation location,
+        IReadOnlyList<Expression> elements)
+        : base(location)
+    {
+        ArgumentNullException.ThrowIfNull(elements);
+        Elements = elements.ToArray();
+    }
+
+    public IReadOnlyList<Expression> Elements { get; }
+}
+
+internal sealed class ArrayRepeatExpression : Expression
+{
+    public ArrayRepeatExpression(
+        SourceLocation location,
+        Expression value,
+        Expression count)
+        : base(location)
+    {
+        ArgumentNullException.ThrowIfNull(value);
+        ArgumentNullException.ThrowIfNull(count);
+        Value = value;
+        Count = count;
+    }
+
+    public Expression Value { get; }
+
+    public Expression Count { get; }
+}
+
+internal sealed class IndexExpression : Expression
+{
+    public IndexExpression(
+        SourceLocation location,
+        Expression array,
+        Expression index)
+        : base(location)
+    {
+        ArgumentNullException.ThrowIfNull(array);
+        ArgumentNullException.ThrowIfNull(index);
+        Array = array;
+        Index = index;
+    }
+
+    public Expression Array { get; }
+
+    public Expression Index { get; }
 }

@@ -131,6 +131,20 @@ public sealed class CliTests
     }
 
     [Fact]
+    public void Cli_Eval_MaxArrayLengthReturnsRuntimeErrorCode()
+    {
+        CliResult result = Invoke(
+            "eval",
+            "var a: i32[] = [1i32; 3];",
+            "--max-array-length",
+            "2");
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Equal(string.Empty, result.Output);
+        Assert.Contains("最大数组长度", result.Error);
+    }
+
+    [Fact]
     public void Cli_Eval_CompilesAndRunsSourceText()
     {
         CliResult result = Invoke("eval", "print(1 + 2);");
@@ -245,6 +259,20 @@ public sealed class CliTests
 
         Assert.Equal(0, result.ExitCode);
         Assert.Equal("42\nA\n0.25\n", result.Output);
+        Assert.Equal(string.Empty, result.Error);
+    }
+
+    [Fact]
+    public void Cli_Eval_SupportsArrays()
+    {
+        CliResult result = Invoke(
+            "eval",
+            "var a: i32[] = [1i32, 2i32]; push(a, 3i32); " +
+            "print(len(a)); print(a[2]); a[2] = 9i32; " +
+            "print(contains(a, 9i32)); print(pop(a));");
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal("3\n3\ntrue\n9\n", result.Output);
         Assert.Equal(string.Empty, result.Error);
     }
 
@@ -559,6 +587,7 @@ public sealed class CliTests
             new[] { "run", sourcePath, "--precision" },
             new[] { "run", sourcePath, "--max-depth", "0" },
             new[] { "run", sourcePath, "--max-stack", "0" },
+            new[] { "run", sourcePath, "--max-array-length", "0" },
             new[] { "eval" },
             new[] { "eval", "print(1);", "print(2);" },
             new[] { "eval", "print(1);", "--precision", "0" },
@@ -654,6 +683,7 @@ public sealed class CliTests
         Assert.Contains("minilang disasm", result.Output);
         Assert.Contains("--max-depth", result.Output);
         Assert.Contains("--max-stack", result.Output);
+        Assert.Contains("--max-array-length", result.Output);
         Assert.Equal(string.Empty, result.Error);
     }
 

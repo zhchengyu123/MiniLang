@@ -7,17 +7,18 @@ namespace MiniLang.Core;
 /// <summary>
 /// 运行时值以及字节码常量值。
 ///
-/// 支持 int、real、bool、string 以及固定宽度数值类型和 char。
-/// void 不是运行时值，因此不能出现在 Value 中。
+/// 支持所有标量值类型和数组引用。void 不是运行时值，
+/// 因此不能出现在 Value 中。
 /// </summary>
 public readonly struct Value : IEquatable<Value>
 {
-    private readonly TypeRef _type;
+    private readonly TypeRef? _type;
     private readonly BigInteger _intValue;
     private readonly BigReal? _realValue;
     private readonly double _floatingValue;
     private readonly bool _boolValue;
     private readonly string? _stringValue;
+    private readonly ArrayValue? _arrayValue;
 
     private Value(
         TypeRef type,
@@ -25,7 +26,8 @@ public readonly struct Value : IEquatable<Value>
         BigReal? realValue,
         double floatingValue,
         bool boolValue,
-        string? stringValue)
+        string? stringValue,
+        ArrayValue? arrayValue = null)
     {
         _type = type;
         _intValue = intValue;
@@ -33,25 +35,29 @@ public readonly struct Value : IEquatable<Value>
         _floatingValue = floatingValue;
         _boolValue = boolValue;
         _stringValue = stringValue;
+        _arrayValue = arrayValue;
     }
 
-    /// <summary>值的类型。</summary>
-    public TypeRef Type => _type;
+    /// <summary>值的类型；未初始化的 Value 默认视为 int 零。</summary>
+    public TypeRef Type => _type ?? TypeRef.Int;
 
     /// <summary>是否为 int。</summary>
-    public bool IsInt => _type == TypeRef.Int;
+    public bool IsInt => Type.Kind == TypeKind.Int;
 
     /// <summary>是否为 real。</summary>
-    public bool IsReal => _type == TypeRef.Real;
+    public bool IsReal => Type.Kind == TypeKind.Real;
 
     /// <summary>是否为 bool。</summary>
-    public bool IsBool => _type == TypeRef.Bool;
+    public bool IsBool => Type.Kind == TypeKind.Bool;
 
     /// <summary>是否为 string。</summary>
-    public bool IsString => _type == TypeRef.String;
+    public bool IsString => Type.Kind == TypeKind.String;
 
     /// <summary>是否为 char。</summary>
-    public bool IsChar => _type == TypeRef.Char;
+    public bool IsChar => Type.Kind == TypeKind.Char;
+
+    /// <summary>是否为数组。</summary>
+    public bool IsArray => Type.IsArray;
 
     /// <summary>创建 int 值。</summary>
     public static Value FromInt(BigInteger value)
@@ -187,6 +193,20 @@ public readonly struct Value : IEquatable<Value>
             value);
     }
 
+    /// <summary>创建数组值；数组对象使用引用语义。</summary>
+    public static Value FromArray(ArrayValue value)
+    {
+        ArgumentNullException.ThrowIfNull(value);
+        return new Value(
+            value.Type,
+            BigInteger.Zero,
+            null,
+            0.0,
+            false,
+            null,
+            value);
+    }
+
     /// <summary>按 int 读取值；类型不匹配时抛出 InvalidOperationException。</summary>
     public BigInteger AsInt()
     {
@@ -197,10 +217,10 @@ public readonly struct Value : IEquatable<Value>
     /// <summary>按整数类型读取值（int 或固定宽度整数）。</summary>
     public BigInteger AsInteger()
     {
-        if (!TypeRefInfo.IsInteger(_type))
+        if (!TypeRefInfo.IsInteger(Type))
         {
             throw new InvalidOperationException(
-                "Value 的类型是 " + _type + "，不是整数类型。");
+                "Value 的类型是 " + Type + "，不是整数类型。");
         }
 
         return _intValue;
@@ -216,10 +236,11 @@ public readonly struct Value : IEquatable<Value>
     /// <summary>读取 f32 或 f64 值。</summary>
     public double AsFloating()
     {
-        if (_type != TypeRef.F32 && _type != TypeRef.F64)
+        if (Type.Kind != TypeKind.F32 &&
+            Type.Kind != TypeKind.F64)
         {
             throw new InvalidOperationException(
-                "Value 的类型是 " + _type + "，不是 f32 或 f64。");
+                "Value 的类型是 " + Type + "，不是 f32 或 f64。");
         }
 
         return _floatingValue;
@@ -246,40 +267,58 @@ public readonly struct Value : IEquatable<Value>
         return _stringValue!;
     }
 
+    /// <summary>读取数组对象；类型不匹配时抛出 InvalidOperationException。</summary>
+    public ArrayValue AsArray()
+    {
+        if (!IsArray ||
+            _arrayValue is null)
+        {
+            throw new InvalidOperationException(
+                "Value 的类型是 " + Type + "，不是数组。");
+        }
+
+        return _arrayValue;
+    }
+
     /// <summary>
     /// 结构相等：
-    /// - 类型必须相同；
+    /// - 类型必须结构相同；
     /// - int、固定宽度整数、char、bool、string 按值比较；
     /// - real 按 BigReal 的结构表示比较；
-    /// - f32/f64 按位比较，从而区分正零和负零。
-    ///
-    /// real 的 NaN 在结构上相等，但语言层的 == 仍由 VM 按 NaN 语义处理。
+    /// - f32/f64 按位比较，从而区分正零和负零；
+    /// - 数组按引用比较（语言层数组相等暂不开放）。
     /// </summary>
     public bool Equals(Value other)
     {
-        if (_type != other._type)
+        if (Type != other.Type)
         {
             return false;
         }
 
-        if (TypeRefInfo.IsInteger(_type) || _type == TypeRef.Char)
+        if (Type.IsArray)
+        {
+            return ReferenceEquals(_arrayValue, other._arrayValue);
+        }
+
+        if (TypeRefInfo.IsInteger(Type) ||
+            Type.Kind == TypeKind.Char)
         {
             return _intValue == other._intValue;
         }
 
-        return _type switch
+        return Type.Kind switch
         {
-            TypeRef.Real => Equals(_realValue, other._realValue),
-            TypeRef.Bool => _boolValue == other._boolValue,
-            TypeRef.String => string.Equals(
+            TypeKind.Real => Equals(_realValue, other._realValue),
+            TypeKind.Bool => _boolValue == other._boolValue,
+            TypeKind.String => string.Equals(
                 _stringValue,
                 other._stringValue,
                 StringComparison.Ordinal),
-            TypeRef.F32 => BitConverter.SingleToInt32Bits(
+            TypeKind.F32 => BitConverter.SingleToInt32Bits(
                     (float)_floatingValue) ==
                 BitConverter.SingleToInt32Bits(
                     (float)other._floatingValue),
-            TypeRef.F64 => BitConverter.DoubleToInt64Bits(
+            TypeKind.F64 => BitConverter.DoubleToInt64Bits(
                     _floatingValue) ==
                 BitConverter.DoubleToInt64Bits(
                     other._floatingValue),
@@ -294,45 +333,64 @@ public readonly struct Value : IEquatable<Value>
 
     public override int GetHashCode()
     {
-        if (TypeRefInfo.IsInteger(_type) || _type == TypeRef.Char)
+        if (Type.IsArray)
         {
-            return HashCode.Combine((int)_type, _intValue);
+            return HashCode.Combine(
+                Type,
+                _arrayValue is null
+                    ? 0
+                    : _arrayValue.GetHashCode());
         }
 
-        return _type switch
+        if (TypeRefInfo.IsInteger(Type) ||
+            Type.Kind == TypeKind.Char)
         {
-            TypeRef.Real => HashCode.Combine((int)_type, _realValue),
-            TypeRef.Bool => HashCode.Combine((int)_type, _boolValue),
-            TypeRef.String => HashCode.Combine(
-                (int)_type,
+            return HashCode.Combine(Type, _intValue);
+        }
+
+        return Type.Kind switch
+        {
+            TypeKind.Real => HashCode.Combine(Type, _realValue),
+            TypeKind.Bool => HashCode.Combine(Type, _boolValue),
+            TypeKind.String => HashCode.Combine(
+                Type,
                 _stringValue is null
                     ? 0
                     : StringComparer.Ordinal.GetHashCode(_stringValue)),
-            TypeRef.F32 => HashCode.Combine(
-                (int)_type,
+            TypeKind.F32 => HashCode.Combine(
+                Type,
                 BitConverter.SingleToInt32Bits((float)_floatingValue)),
-            TypeRef.F64 => HashCode.Combine(
-                (int)_type,
+            TypeKind.F64 => HashCode.Combine(
+                Type,
                 BitConverter.DoubleToInt64Bits(_floatingValue)),
-            _ => HashCode.Combine((int)_type)
+            _ => HashCode.Combine(Type)
         };
     }
 
     public override string ToString()
     {
-        if (TypeRefInfo.IsInteger(_type))
+        if (Type.IsArray)
+        {
+            return "<array " +
+                TypeRefInfo.ToKeyword(Type) +
+                " count=" +
+                (_arrayValue?.Count ?? 0) +
+                ">";
+        }
+
+        if (TypeRefInfo.IsInteger(Type))
         {
             return _intValue.ToString(CultureInfo.InvariantCulture);
         }
 
-        return _type switch
+        return Type.Kind switch
         {
-            TypeRef.Real => _realValue?.ToString() ?? "0.0",
-            TypeRef.Bool => _boolValue ? "true" : "false",
-            TypeRef.String => _stringValue ?? string.Empty,
-            TypeRef.Char => char.ConvertFromUtf32(AsChar()),
-            TypeRef.F32 => FormatSingle((float)_floatingValue),
-            TypeRef.F64 => FormatDouble(_floatingValue),
+            TypeKind.Real => _realValue?.ToString() ?? "0.0",
+            TypeKind.Bool => _boolValue ? "true" : "false",
+            TypeKind.String => _stringValue ?? string.Empty,
+            TypeKind.Char => char.ConvertFromUtf32(AsChar()),
+            TypeKind.F32 => FormatSingle((float)_floatingValue),
+            TypeKind.F64 => FormatDouble(_floatingValue),
             _ => string.Empty
         };
     }
@@ -388,10 +446,11 @@ public readonly struct Value : IEquatable<Value>
 
     private void EnsureType(TypeRef expected)
     {
-        if (_type != expected)
+        if (Type != expected)
         {
             throw new InvalidOperationException(
-                "Value 的类型是 " + _type + "，不能按 " + expected + " 读取。");
+                "Value 的类型是 " + Type + "，不能按 " +
+                TypeRefInfo.ToKeyword(expected) + " 读取。");
         }
     }
 }

@@ -1106,16 +1106,24 @@ public sealed class CompilerTests
             },
             module.Globals.Select(global => global.Type).ToArray());
         Assert.Contains(
-            new Instruction(OpCode.Convert, (int)TypeRef.I64),
+            new Instruction(
+                OpCode.Convert,
+                TypeRefInfo.GetScalarCode(TypeRef.I64)),
             entry.Instructions);
         Assert.Contains(
-            new Instruction(OpCode.Convert, (int)TypeRef.F64),
+            new Instruction(
+                OpCode.Convert,
+                TypeRefInfo.GetScalarCode(TypeRef.F64)),
             entry.Instructions);
         Assert.Contains(
-            new Instruction(OpCode.Convert, (int)TypeRef.I32),
+            new Instruction(
+                OpCode.Convert,
+                TypeRefInfo.GetScalarCode(TypeRef.I32)),
             entry.Instructions);
         Assert.Contains(
-            new Instruction(OpCode.Convert, (int)TypeRef.Char),
+            new Instruction(
+                OpCode.Convert,
+                TypeRefInfo.GetScalarCode(TypeRef.Char)),
             entry.Instructions);
         Assert.Contains(
             new Instruction(
@@ -1157,6 +1165,153 @@ public sealed class CompilerTests
             "var x: char = 'ab';",
             "var x: f32 = 1e50f32;",
             "var x: f64 = 1e400f64;"
+        ];
+
+        foreach (string source in invalidSources)
+        {
+            Assert.Throws<CompileException>(() => Compile(source));
+        }
+    }
+
+    [Fact]
+    public void Compile_ArraysUseStructuralTypesAndOpcodes()
+    {
+        const string source = """
+            var a: i32[] = [1i32, 2i32];
+            var b: i32[] = [];
+            var c: i32[] = [5i32; 3];
+            a[0] = 9i32;
+            print(len(a));
+            push(a, 3i32);
+            a[1] = a[0] + 1i32;
+            print(contains(a, 9i32));
+            print(indexOf(a, 9i32));
+            print(isEmpty(b));
+            insert(a, 0, 7i32);
+            print(remove(a, 0));
+            print(pop(a));
+            clear(a);
+            """;
+
+        BytecodeModule module = Compile(source);
+        TypeRef arrayType =
+            TypeRef.DynamicArrayOf(TypeRef.I32);
+
+        Assert.Equal(
+            new[] { arrayType, arrayType, arrayType },
+            module.Globals.Select(global => global.Type).ToArray());
+
+        FunctionInfo entry = module.Functions[0];
+        int i32Code = TypeRefInfo.GetScalarCode(TypeRef.I32);
+
+        Assert.Contains(
+            new Instruction(OpCode.ArrayNew, i32Code, 2),
+            entry.Instructions);
+        Assert.Contains(
+            new Instruction(OpCode.ArrayNew, i32Code, 0),
+            entry.Instructions);
+        Assert.Contains(
+            new Instruction(OpCode.ArrayRepeat, i32Code),
+            entry.Instructions);
+        Assert.Contains(
+            new Instruction(OpCode.ArrayGet),
+            entry.Instructions);
+        Assert.Contains(
+            new Instruction(OpCode.ArraySet),
+            entry.Instructions);
+        Assert.Contains(
+            new Instruction(OpCode.ArrayLen),
+            entry.Instructions);
+        Assert.Contains(
+            new Instruction(OpCode.ArrayPush),
+            entry.Instructions);
+        Assert.Contains(
+            new Instruction(OpCode.ArrayPop),
+            entry.Instructions);
+        Assert.Contains(
+            new Instruction(OpCode.ArrayInsert),
+            entry.Instructions);
+        Assert.Contains(
+            new Instruction(OpCode.ArrayRemove),
+            entry.Instructions);
+        Assert.Contains(
+            new Instruction(OpCode.ArrayClear),
+            entry.Instructions);
+        Assert.Contains(
+            new Instruction(OpCode.ArrayIsEmpty),
+            entry.Instructions);
+        Assert.Contains(
+            new Instruction(OpCode.ArrayContains),
+            entry.Instructions);
+        Assert.Contains(
+            new Instruction(OpCode.ArrayIndexOf),
+            entry.Instructions);
+    }
+
+    [Fact]
+    public void Compile_ArraysWorkInFunctionsAndInference()
+    {
+        const string source = """
+            fn make() -> i32[] {
+                return [1i32, 2i32];
+            }
+            fn empty() -> i32[] {
+                return [];
+            }
+            fn inferred() {
+                return [4i32];
+            }
+            fn change(values: i32[]) {
+                values[0] = 10i32;
+                push(values, 3i32);
+            }
+            var a: i32[] = make();
+            var b: i32[] = empty();
+            var c: i32[] = inferred();
+            change(a);
+            """;
+
+        BytecodeModule module = Compile(source);
+        TypeRef arrayType =
+            TypeRef.DynamicArrayOf(TypeRef.I32);
+
+        Assert.Equal(arrayType, GetFunction(module, "make").ReturnType);
+        Assert.Equal(arrayType, GetFunction(module, "empty").ReturnType);
+        Assert.Equal(arrayType, GetFunction(module, "inferred").ReturnType);
+        Assert.Equal(
+            new[] { arrayType },
+            GetFunction(module, "change").ParameterTypes.ToArray());
+        Assert.Contains(
+            new Instruction(
+                OpCode.ArrayNew,
+                TypeRefInfo.GetScalarCode(TypeRef.I32),
+                0),
+            GetFunction(module, "empty").Instructions);
+    }
+
+    [Fact]
+    public void Compile_RejectsInvalidArraySources()
+    {
+        string[] invalidSources =
+        [
+            "var a: i32[][] = [];",
+            "var a: void[] = [];",
+            "var a = [1i32, 2];",
+            "var a = [];",
+            "var x = 1; print(x[0]);",
+            "var a = [1i32]; print(a[1.0]);",
+            "var a: i32[] = [1i32]; push(a, 1);",
+            "var a: i32[] = [1i32]; a[0] = 1;",
+            "var a: i32[] = [1i32]; print(a);",
+            "var a: i32[] = [1i32]; var b: i32[] = [1i32]; print(a == b);",
+            "var a = [[1i32]];",
+            "var a: int[] = [1]; var b: i32[] = a;",
+            "var a: real[] = [1, 2.0];",
+            "var a: i32[] = [1i32]; pop(a, 1);",
+            "var a: i32[] = [1i32]; insert(a, 1.0, 1i32);",
+            "var a: i32[] = [1i32]; remove(a);",
+            "var len = 1;",
+            "fn push() { }"
         ];
 
         foreach (string source in invalidSources)

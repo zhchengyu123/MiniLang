@@ -12,6 +12,8 @@ internal enum AssemblyTokenKind
     Comma,
     LeftParen,
     RightParen,
+    LeftBracket,
+    RightBracket,
     Equals,
     Arrow,
     EndOfLine

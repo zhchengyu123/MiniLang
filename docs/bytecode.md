@@ -42,7 +42,16 @@
 
 ## 3. 类型编码
 
-字节码中的类型使用 `TypeRef` 的数值：
+类型编码是递归的。标量类型使用一个字节的标量编码；数组类型使用数组标签，
+后跟元素类型编码：
+
+```text
+标量类型:       [u8 scalarCode]
+可变长度数组:   [u8 18][elementType]
+固定长度数组:   [u8 19][elementType][u32 length]
+```
+
+标量编码如下：
 
 | 数值 | 类型 |
 | --- | --- |
@@ -65,8 +74,16 @@
 | 16 | `f64` |
 | 17 | `char` |
 
-常量、参数、局部变量和全局变量只能使用值类型（0..3 和 5..17）；`void`
-只能作为函数返回类型。
+数组标签 18/19 不是标量编码；数组类型可以按上述规则递归嵌套。解码器限制
+数组类型嵌套深度为 64 层。当前源语言只开放可变长度数组 `T[]` 和标量
+元素类型，固定长度和嵌套数组由核心类型与字节码格式保留，供后续阶段使用。
+
+全局变量、函数参数、局部变量和返回值字段使用完整的递归类型编码。
+常量池只允许标量值（0..3 和 5..17）；`void` 只能作为函数返回类型，数组
+不能作为常量。
+
+模块格式版本仍为 1；只含标量类型的旧模块使用相同的标量编码。数组类型
+使用新增的 18/19 标签。
 
 ## 4. 常量池
 
@@ -149,10 +166,11 @@ f64: [u8 type=16][u64 bits]
 按槽顺序逐项写入：
 
 ```text
-[string name][u8 type]
+[string name][type encoding]
 ```
 
-全局变量名必须合法且唯一；类型必须是值类型。
+全局变量名必须合法且唯一；类型必须是值类型。数组类型使用第 3 节的
+递归类型编码；数组本身不能作为常量。
 
 ## 6. 函数表
 
@@ -160,11 +178,11 @@ f64: [u8 type=16][u64 bits]
 
 ```text
 [string name]
-[u8 returnType]
+[type encoding returnType]
 [u32 parameterCount]
-  parameterCount × ([string name][u8 type])
+  parameterCount × ([string name][type encoding])
 [u32 localCount]
-  localCount × ([string name][u8 type])
+  localCount × ([string name][type encoding])
 [u32 instructionCount]
   instructionCount × instruction
 ```
@@ -172,6 +190,8 @@ f64: [u8 type=16][u64 bits]
 - 函数名必须合法且唯一。
 - 参数先占槽，随后是局部变量；参数和局部变量名在整个函数内必须唯一。
 - 参数类型不能是 `void`，返回类型可以是 `void`。
+- 参数、局部变量和返回类型都可以是数组类型；数组类型使用第 3 节的递归
+  编码。
 - 函数至少包含一条指令。
 
 每条指令：
@@ -219,6 +239,19 @@ f64: [u8 type=16][u64 bits]
 | `0x1B` | `return` | 0 | 从有返回值函数返回 |
 | `0x1C` | `return_void` | 0 | 从 void 函数返回 |
 | `0x1D` | `convert` | 1 | 显式类型转换；操作数是目标类型编码 |
+| `0x1E` | `array_new` | 2 | 创建可变长度数组；元素标量类型编码、元素数量 |
+| `0x1F` | `array_repeat` | 1 | 创建重复元素数组；元素标量类型编码 |
+| `0x20` | `array_len` | 0 | 取得数组长度 |
+| `0x21` | `array_get` | 0 | 按下标读取数组元素 |
+| `0x22` | `array_set` | 0 | 按下标写入数组元素 |
+| `0x23` | `array_push` | 0 | 在数组末尾追加元素 |
+| `0x24` | `array_pop` | 0 | 弹出并返回数组末尾元素 |
+| `0x25` | `array_insert` | 0 | 在指定位置插入元素 |
+| `0x26` | `array_remove` | 0 | 删除并返回指定位置元素 |
+| `0x27` | `array_clear` | 0 | 清空数组 |
+| `0x28` | `array_is_empty` | 0 | 判断数组是否为空 |
+| `0x29` | `array_contains` | 0 | 判断数组是否包含元素 |
+| `0x2A` | `array_index_of` | 0 | 查找元素第一个下标，不存在返回 -1 |
 
 操作数语义：
 
@@ -231,6 +264,25 @@ f64: [u8 type=16][u64 bits]
 - `convert` 的目标必须是数值类型（`int`、`real`、`i8`..`i128`、
   `u8`..`u128`、`f32`/`f64`）或 `char`；实际栈值能否转换由 VM 在运行时
   检查。
+- `array_new` 的第一个操作数必须是合法标量值类型编码，第二个操作数是
+  元素数量；它弹出栈顶按顺序排列的 `count` 个值，创建一个可变长度数组。
+  `array_repeat` 的第一个操作数必须是合法标量值类型编码；栈顶依次是重复
+  数量（任意整数类型）和元素值，创建全部元素相同的可变长度数组。
+- 其余数组指令的栈效果为：
+  - `array_len`: `[array] -> [int]`；
+  - `array_get`: `[array, index] -> [value]`；
+  - `array_set`: `[array, index, value] -> []`；
+  - `array_push`: `[array, value] -> []`；
+  - `array_pop`: `[array] -> [value]`；
+  - `array_insert`: `[array, index, value] -> []`；
+  - `array_remove`: `[array, index] -> [value]`；
+  - `array_clear`: `[array] -> []`；
+  - `array_is_empty`: `[array] -> [bool]`；
+  - `array_contains`: `[array, value] -> [bool]`；
+  - `array_index_of`: `[array, value] -> [int]`。
+- 数组是运行时引用值；当前 `array_new`/`array_repeat` 的元素类型只能是
+  标量类型，嵌套数组和固定长度数组的创建指令留到后续阶段。下标、边界、
+  空数组 `pop` 和长度上限都由 VM 在运行时检查。
 
 ## 8. 内置函数 ID
 
@@ -279,6 +331,10 @@ f64: [u8 type=16][u64 bits]
 | 38 | `to_string_f64` | `toString` | f64 | string |
 | 39 | `to_string_char` | `toString` | char | string |
 
+数组内建函数（`len`、`push`、`pop`、`insert`、`remove`、`clear`、
+`isEmpty`、`contains`、`indexOf`）不在内置函数 ID 表中；它们由翻译器
+编译为上面的数组指令。
+
 ## 9. 调试信息
 
 只有当模块头 flags 的 bit 0 为 1 时，函数表之后才有调试段：
@@ -307,6 +363,8 @@ for each function in function table order:
 - 模块校验还要求：常量类型为值类型、有限非零实常量的有效数字位数不超过
   模块精度、全局名唯一、函数名唯一、参数/局部变量名在函数内唯一且都符合
   `IdentifierRules`；
+- 数组不能作为常量；`array_new`/`array_repeat` 的元素类型操作数必须是
+  标量值类型编码；
 - 模块校验不执行静态栈类型检查；VM 在运行时检查操作数类型、栈形状、
   局部/全局初始化状态和函数返回约定；
 - 运行失败时，`.mlbc` 可通过调试信息定位到源文件；

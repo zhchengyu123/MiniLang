@@ -3,86 +3,120 @@ using System.Numerics;
 namespace MiniLang.Core;
 
 /// <summary>
-/// TypeRef 的类型判断与文本名称映射。
+/// TypeRef 的类型判断、数组操作和文本名称映射。
 /// </summary>
 public static class TypeRefInfo
 {
     /// <summary>Unicode 标量值的最大码点。</summary>
     public const int MaxUnicodeCodePoint = 0x10FFFF;
 
-    /// <summary>判断枚举值是否为已定义的类型。</summary>
+    /// <summary>判断类型是否为已定义的值类型或 void。</summary>
     public static bool IsValid(TypeRef type)
     {
-        return type is TypeRef.Int
-            or TypeRef.Real
-            or TypeRef.Bool
-            or TypeRef.String
-            or TypeRef.Void
-            or TypeRef.I8
-            or TypeRef.I16
-            or TypeRef.I32
-            or TypeRef.I64
-            or TypeRef.I128
-            or TypeRef.U8
-            or TypeRef.U16
-            or TypeRef.U32
-            or TypeRef.U64
-            or TypeRef.U128
-            or TypeRef.F32
-            or TypeRef.F64
-            or TypeRef.Char;
+        ArgumentNullException.ThrowIfNull(type);
+
+        if (type.Kind == TypeKind.Array)
+        {
+            if (type.ElementType is null)
+            {
+                return false;
+            }
+
+            if (type.FixedLength is int length && length < 0)
+            {
+                return false;
+            }
+
+            return IsValueType(type.ElementType);
+        }
+
+        return type.ElementType is null &&
+               type.FixedLength is null;
     }
 
     /// <summary>判断类型是否可以作为值类型。</summary>
     public static bool IsValueType(TypeRef type)
     {
-        return type != TypeRef.Void && IsValid(type);
+        return IsValid(type) && type.Kind != TypeKind.Void;
+    }
+
+    /// <summary>判断是否为数组类型。</summary>
+    public static bool IsArray(TypeRef type)
+    {
+        return type.Kind == TypeKind.Array;
+    }
+
+    /// <summary>取得数组元素类型；不是数组时抛出异常。</summary>
+    public static TypeRef GetArrayElementType(TypeRef type)
+    {
+        if (type.Kind != TypeKind.Array ||
+            type.ElementType is null)
+        {
+            throw new ArgumentException(
+                "类型不是数组。",
+                nameof(type));
+        }
+
+        return type.ElementType;
+    }
+
+    /// <summary>取得数组长度；可变长度数组返回 null，非数组抛出异常。</summary>
+    public static int? GetArrayLength(TypeRef type)
+    {
+        if (type.Kind != TypeKind.Array)
+        {
+            throw new ArgumentException(
+                "类型不是数组。",
+                nameof(type));
+        }
+
+        return type.FixedLength;
     }
 
     /// <summary>判断是否为固定宽度整数类型。</summary>
     public static bool IsFixedInteger(TypeRef type)
     {
-        return type is TypeRef.I8
-            or TypeRef.I16
-            or TypeRef.I32
-            or TypeRef.I64
-            or TypeRef.I128
-            or TypeRef.U8
-            or TypeRef.U16
-            or TypeRef.U32
-            or TypeRef.U64
-            or TypeRef.U128;
+        return type.Kind is TypeKind.I8
+            or TypeKind.I16
+            or TypeKind.I32
+            or TypeKind.I64
+            or TypeKind.I128
+            or TypeKind.U8
+            or TypeKind.U16
+            or TypeKind.U32
+            or TypeKind.U64
+            or TypeKind.U128;
     }
 
     /// <summary>判断是否为整数类型（int 或固定宽度整数）。</summary>
     public static bool IsInteger(TypeRef type)
     {
-        return type == TypeRef.Int || IsFixedInteger(type);
+        return type.Kind == TypeKind.Int || IsFixedInteger(type);
     }
 
     /// <summary>判断是否为无符号整数类型。</summary>
     public static bool IsUnsignedInteger(TypeRef type)
     {
-        return type is TypeRef.U8
-            or TypeRef.U16
-            or TypeRef.U32
-            or TypeRef.U64
-            or TypeRef.U128;
+        return type.Kind is TypeKind.U8
+            or TypeKind.U16
+            or TypeKind.U32
+            or TypeKind.U64
+            or TypeKind.U128;
     }
 
     /// <summary>判断是否为有符号整数类型。</summary>
     public static bool IsSignedInteger(TypeRef type)
     {
-        return type == TypeRef.Int ||
+        return type.Kind == TypeKind.Int ||
                (IsFixedInteger(type) && !IsUnsignedInteger(type));
     }
 
     /// <summary>判断是否为浮点类型。</summary>
     public static bool IsFloat(TypeRef type)
     {
-        return type is TypeRef.Real
-            or TypeRef.F32
-            or TypeRef.F64;
+        return type.Kind is TypeKind.Real
+            or TypeKind.F32
+            or TypeKind.F64;
     }
 
     /// <summary>判断是否为数值类型。</summary>
@@ -94,15 +128,20 @@ public static class TypeRefInfo
     /// <summary>判断是否为允许显式转换的目标类型。</summary>
     public static bool IsCastTarget(TypeRef type)
     {
-        return IsNumeric(type) || type == TypeRef.Char;
+        return IsNumeric(type) || type.Kind == TypeKind.Char;
     }
 
     /// <summary>
     /// 判断是否允许显式转换。数值类型之间可以互相转换；
-    /// char 只与整数类型互相转换。
+    /// char 只与整数类型互相转换；数组不参与显式转换。
     /// </summary>
     public static bool CanExplicitConvert(TypeRef from, TypeRef to)
     {
+        if (from.IsArray || to.IsArray)
+        {
+            return false;
+        }
+
         if (from == to)
         {
             return IsCastTarget(from);
@@ -113,8 +152,8 @@ public static class TypeRefInfo
             return true;
         }
 
-        return (from == TypeRef.Char && IsInteger(to)) ||
-               (to == TypeRef.Char && IsInteger(from));
+        return (from.Kind == TypeKind.Char && IsInteger(to)) ||
+               (to.Kind == TypeKind.Char && IsInteger(from));
     }
 
     /// <summary>
@@ -154,13 +193,13 @@ public static class TypeRefInfo
     /// <summary>取得固定宽度整数的位宽；非固定宽度整数抛出异常。</summary>
     public static int GetFixedIntegerBits(TypeRef type)
     {
-        return type switch
+        return type.Kind switch
         {
-            TypeRef.I8 or TypeRef.U8 => 8,
-            TypeRef.I16 or TypeRef.U16 => 16,
-            TypeRef.I32 or TypeRef.U32 => 32,
-            TypeRef.I64 or TypeRef.U64 => 64,
-            TypeRef.I128 or TypeRef.U128 => 128,
+            TypeKind.I8 or TypeKind.U8 => 8,
+            TypeKind.I16 or TypeKind.U16 => 16,
+            TypeKind.I32 or TypeKind.U32 => 32,
+            TypeKind.I64 or TypeKind.U64 => 64,
+            TypeKind.I128 or TypeKind.U128 => 128,
             _ => throw new ArgumentOutOfRangeException(
                 nameof(type),
                 type,
@@ -176,29 +215,44 @@ public static class TypeRefInfo
                !(codePoint >= 0xD800 && codePoint <= 0xDFFF);
     }
 
-    /// <summary>返回源码和汇编中使用的类型关键字。</summary>
+    /// <summary>返回源码和汇编中使用的类型关键字或数组类型语法。</summary>
     public static string ToKeyword(TypeRef type)
     {
-        return type switch
+        ArgumentNullException.ThrowIfNull(type);
+
+        if (type.Kind == TypeKind.Array)
         {
-            TypeRef.Int => "int",
-            TypeRef.Real => "real",
-            TypeRef.Bool => "bool",
-            TypeRef.String => "string",
-            TypeRef.Void => "void",
-            TypeRef.I8 => "i8",
-            TypeRef.I16 => "i16",
-            TypeRef.I32 => "i32",
-            TypeRef.I64 => "i64",
-            TypeRef.I128 => "i128",
-            TypeRef.U8 => "u8",
-            TypeRef.U16 => "u16",
-            TypeRef.U32 => "u32",
-            TypeRef.U64 => "u64",
-            TypeRef.U128 => "u128",
-            TypeRef.F32 => "f32",
-            TypeRef.F64 => "f64",
-            TypeRef.Char => "char",
+            TypeRef elementType = GetArrayElementType(type);
+            string element = ToKeyword(elementType);
+
+            if (type.FixedLength is int length)
+            {
+                return "[" + element + "; " + length + "]";
+            }
+
+            return element + "[]";
+        }
+
+        return type.Kind switch
+        {
+            TypeKind.Int => "int",
+            TypeKind.Real => "real",
+            TypeKind.Bool => "bool",
+            TypeKind.String => "string",
+            TypeKind.Void => "void",
+            TypeKind.I8 => "i8",
+            TypeKind.I16 => "i16",
+            TypeKind.I32 => "i32",
+            TypeKind.I64 => "i64",
+            TypeKind.I128 => "i128",
+            TypeKind.U8 => "u8",
+            TypeKind.U16 => "u16",
+            TypeKind.U32 => "u32",
+            TypeKind.U64 => "u64",
+            TypeKind.U128 => "u128",
+            TypeKind.F32 => "f32",
+            TypeKind.F64 => "f64",
+            TypeKind.Char => "char",
             _ => throw new ArgumentOutOfRangeException(
                 nameof(type),
                 type,
@@ -206,7 +260,7 @@ public static class TypeRefInfo
         };
     }
 
-    /// <summary>尝试解析类型关键字；区分大小写。</summary>
+    /// <summary>尝试解析标量类型关键字；区分大小写。</summary>
     public static bool TryParseKeyword(string? text, out TypeRef type)
     {
         switch (text)
@@ -284,8 +338,52 @@ public static class TypeRefInfo
                 return true;
 
             default:
-                type = default;
+                type = null!;
                 return false;
         }
+    }
+
+    /// <summary>取得标量类型的数值编码；数组不能作为标量编码。</summary>
+    public static int GetScalarCode(TypeRef type)
+    {
+        ArgumentNullException.ThrowIfNull(type);
+
+        if (type.IsArray)
+        {
+            throw new ArgumentException(
+                "数组类型没有标量编码。",
+                nameof(type));
+        }
+
+        return (int)type.Kind;
+    }
+
+    /// <summary>尝试按标量类型编码取得类型。</summary>
+    public static bool TryGetScalarType(int code, out TypeRef type)
+    {
+        type = code switch
+        {
+            0 => TypeRef.Int,
+            1 => TypeRef.Real,
+            2 => TypeRef.Bool,
+            3 => TypeRef.String,
+            4 => TypeRef.Void,
+            5 => TypeRef.I8,
+            6 => TypeRef.I16,
+            7 => TypeRef.I32,
+            8 => TypeRef.I64,
+            9 => TypeRef.I128,
+            10 => TypeRef.U8,
+            11 => TypeRef.U16,
+            12 => TypeRef.U32,
+            13 => TypeRef.U64,
+            14 => TypeRef.U128,
+            15 => TypeRef.F32,
+            16 => TypeRef.F64,
+            17 => TypeRef.Char,
+            _ => null!
+        };
+
+        return type is not null;
     }
 }

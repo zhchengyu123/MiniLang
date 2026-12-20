@@ -699,6 +699,131 @@ public sealed class AssemblerDisassemblerTests
             Execute(reassembled));
     }
 
+    [Fact]
+    public void Assembler_ArrayTypesAndOpcodesRoundTrip()
+    {
+        string source = Text(
+            ".precision 50",
+            ".entry main",
+            ".const one: i32 = 1",
+            ".const two: i32 = 2",
+            ".global values: i32[]",
+            ".func main() -> void",
+            "    .local local: i32[]",
+            "    push one",
+            "    push two",
+            "    array_new i32, 2",
+            "    store_local local",
+            "    load_local local",
+            "    push one",
+            "    array_get",
+            "    call_builtin print_i32, 1",
+            "    load_local local",
+            "    array_len",
+            "    call_builtin print_int, 1",
+            "    load_local local",
+            "    push two",
+            "    array_contains",
+            "    call_builtin print_bool, 1",
+            "    push one",
+            "    push one",
+            "    array_repeat i32",
+            "    array_len",
+            "    call_builtin print_int, 1",
+            "    push one",
+            "    push two",
+            "    array_new i32, 2",
+            "    init_global values",
+            "    return_void",
+            ".endfunc",
+            ".func echo(values: i32[]) -> i32[]",
+            "    load_local values",
+            "    return",
+            ".endfunc");
+        BytecodeModule module = Assemble(source);
+        TypeRef arrayType =
+            TypeRef.DynamicArrayOf(TypeRef.I32);
+
+        Assert.Equal(arrayType, module.Globals[0].Type);
+        Assert.Equal(
+            arrayType,
+            module.Functions[0].LocalTypes[0]);
+        Assert.Equal(
+            arrayType,
+            module.Functions[1].ParameterTypes[0]);
+        Assert.Equal(
+            arrayType,
+            module.Functions[1].ReturnType);
+        Assert.Equal("2\n2\ntrue\n1\n", Execute(module));
+
+        BytecodeModule reassembled =
+            Assemble(Disassemble(module));
+
+        Assert.Equal(
+            BytecodeSerializer.Serialize(module),
+            BytecodeSerializer.Serialize(reassembled));
+        Assert.Equal("2\n2\ntrue\n1\n", Execute(reassembled));
+    }
+
+    [Fact]
+    public void Assembler_RejectsInvalidArrayText()
+    {
+        string[][] invalidSources =
+        [
+            new[]
+            {
+                ".precision 50",
+                ".entry main",
+                ".const values: i32[] = 1",
+                ".func main() -> void",
+                "    return_void",
+                ".endfunc"
+            },
+            new[]
+            {
+                ".precision 50",
+                ".entry main",
+                ".global values: i32[][]",
+                ".func main() -> void",
+                "    return_void",
+                ".endfunc"
+            },
+            new[]
+            {
+                ".precision 50",
+                ".entry main",
+                ".func main() -> void",
+                "    array_new void, 0",
+                "    return_void",
+                ".endfunc"
+            },
+            new[]
+            {
+                ".precision 50",
+                ".entry main",
+                ".func main() -> void",
+                "    array_repeat void",
+                "    return_void",
+                ".endfunc"
+            },
+            new[]
+            {
+                ".precision 50",
+                ".entry main",
+                ".func main() -> void",
+                "    array_new i32, -1",
+                "    return_void",
+                ".endfunc"
+            }
+        ];
+
+        foreach (string[] lines in invalidSources)
+        {
+            Assert.Throws<AssemblyException>(
+                () => Assemble(Text(lines)));
+        }
+    }
+
     private static BytecodeModule Assemble(string text)
     {
         return MiniLangAssembler.Assemble(

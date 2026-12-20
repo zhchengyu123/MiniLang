@@ -3,8 +3,8 @@
 [![MiniLang CI](https://github.com/zhchengyu123/MiniLang/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/zhchengyu123/MiniLang/actions/workflows/ci.yml)
 
 MiniLang 是一个用于教学的 C# / .NET 10 编程语言与工具链项目，包含任意精度
-数值库、固定宽度数值类型、源语言编译器、栈式虚拟机、`.mlasm`
-汇编器/反汇编器和完整命令行工具。
+数值库、固定宽度数值类型、结构类型与可变长度数组、源语言编译器、
+栈式虚拟机、`.mlasm` 汇编器/反汇编器和完整命令行工具。
 
 ```text
 源码（.ml）
@@ -29,13 +29,17 @@ minilang 命令行工具。
 - **MiniLang.Numerics**：任意精度十进制实数（`real`）数值库，使用可配置
   有效数字精度和十进制舍入，支持 NaN、正负无穷大、开方和乘方。
 - **MiniLang.Compiler**：将 `.ml` 源语言编译为字节码，支持函数、递归、
-  类型推导、全局/局部作用域、控制流、短路逻辑、内置函数和调试信息。
+  类型推导、结构类型、数组、全局/局部作用域、控制流、短路逻辑、内置函数
+  和调试信息。
 - **固定宽度数值类型**：支持 `i8`..`i128`、`u8`..`u128`、`f32`、`f64`
   和 Unicode 标量 `char`，包含类型后缀字面量、显式转换、范围检查和
   字节码/汇编往返。
 - **MiniLang.Vm**：执行字节码，支持显式调用帧、运行时类型/栈检查、
   全局/局部初始化检查、逐指令跟踪，以及最大执行步数、调用帧数和
   操作数栈大小限制；运行时错误会附带调用栈。
+- **数组**：支持一维可变长度数组 `T[]`、字面量、下标读写、引用语义、
+  运行时边界检查，以及 `len`/`push`/`pop`/`insert`/`remove`/`clear`/
+  `isEmpty`/`contains`/`indexOf`；单个数组长度受 VM 限制。
 - **MiniLang.Core**：共享类型、值、字节码模块、常量池、模块校验、
   `.mlbc` 序列化和内置函数目录。
 - **MiniLang.Assembler / Disassembler**：`.mlasm` 两遍汇编和规范文本
@@ -58,6 +62,7 @@ dotnet test MiniLang.slnx
 dotnet run --project src/MiniLang.Cli -- run examples/hello.ml
 dotnet run --project src/MiniLang.Cli -- run examples/fib.ml
 dotnet run --project src/MiniLang.Cli -- run examples/fixed_types.ml
+dotnet run --project src/MiniLang.Cli -- run examples/arrays.ml
 dotnet run --project src/MiniLang.Cli -- compile examples/numbers.ml -o numbers.mlbc
 dotnet run --project src/MiniLang.Cli -- exec numbers.mlbc
 dotnet run --project src/MiniLang.Cli -- disasm numbers.mlbc
@@ -125,11 +130,11 @@ Cli ─► Compiler + Vm + Assembler + Disassembler + Core + Numerics
 ## 命令行
 
 ```text
-minilang run <script.ml> [--trace] [--precision N] [--max-steps N] [--max-depth N] [--max-stack N]
+minilang run <script.ml> [--trace] [--precision N] [--max-steps N] [--max-depth N] [--max-stack N] [--max-array-length N]
 minilang check <script.ml> [--precision N]
 minilang compile <script.ml> -o <out.mlbc> [--precision N]
-minilang exec <out.mlbc> [--trace] [--max-steps N] [--max-depth N] [--max-stack N]
-minilang eval <source> [--trace] [--precision N] [--max-steps N] [--max-depth N] [--max-stack N]
+minilang exec <out.mlbc> [--trace] [--max-steps N] [--max-depth N] [--max-stack N] [--max-array-length N]
+minilang eval <source> [--trace] [--precision N] [--max-steps N] [--max-depth N] [--max-stack N] [--max-array-length N]
 minilang asm <file.mlasm> -o <out.mlbc>
 minilang disasm <file.mlbc> [-o <out.mlasm>]
 minilang help
@@ -169,7 +174,9 @@ minilang help
 - [x] 阶段 7：测试、示例、文档与清理。
 - [x] 后续扩展：一次性 `eval`、运行时调用栈、固定宽度整数、`f32`/`f64`
   和 `char`。
+- [x] 后续扩展：结构类型表示与可变长度数组 `T[]`（第一版数组函数）。
 
-当前已定稿范围不包含数组、结构体、类、闭包、模块/导入系统、异常处理、
-泛型、用户定义运算符和交互式 REPL。`eval` 目前是一次性命令行入口，
-不保留会话状态。
+当前已定稿范围包含一维可变长度数组；固定长度数组 `[T; N]`、嵌套数组/
+二维数组、结构体、类、闭包、模块/导入系统、异常处理、泛型、用户定义
+运算符和交互式 REPL 尚未加入。`eval` 目前是一次性命令行入口，不保留
+会话状态。

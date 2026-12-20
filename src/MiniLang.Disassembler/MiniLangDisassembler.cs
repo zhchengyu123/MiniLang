@@ -308,8 +308,30 @@ public static class MiniLangDisassembler
 
             OpCode.Convert =>
                 mnemonic + " " +
-                TypeRefInfo.ToKeyword(
-                    (TypeRef)instruction.Operand1),
+                (TypeRefInfo.TryGetScalarType(
+                    instruction.Operand1,
+                    out TypeRef targetType)
+                        ? TypeRefInfo.ToKeyword(targetType)
+                        : "?invalid-type?"),
+
+            OpCode.ArrayNew =>
+                mnemonic + " " +
+                (TypeRefInfo.TryGetScalarType(
+                    instruction.Operand1,
+                    out TypeRef newElementType)
+                        ? TypeRefInfo.ToKeyword(newElementType)
+                        : "?invalid-type?") +
+                ", " +
+                instruction.Operand2.ToString(
+                    CultureInfo.InvariantCulture),
+
+            OpCode.ArrayRepeat =>
+                mnemonic + " " +
+                (TypeRefInfo.TryGetScalarType(
+                    instruction.Operand1,
+                    out TypeRef repeatElementType)
+                        ? TypeRefInfo.ToKeyword(repeatElementType)
+                        : "?invalid-type?"),
 
             _ => mnemonic
         };
@@ -323,16 +345,16 @@ public static class MiniLangDisassembler
                 CultureInfo.InvariantCulture);
         }
 
-        return value.Type switch
+        return value.Type.Kind switch
         {
-            TypeRef.Int => value.AsInt().ToString(
+            TypeKind.Int => value.AsInt().ToString(
                 CultureInfo.InvariantCulture),
-            TypeRef.Real => value.AsReal().ToString(),
-            TypeRef.Bool => value.AsBool() ? "true" : "false",
-            TypeRef.String => FormatStringLiteral(
+            TypeKind.Real => value.AsReal().ToString(),
+            TypeKind.Bool => value.AsBool() ? "true" : "false",
+            TypeKind.String => FormatStringLiteral(
                 value.AsString()),
-            TypeRef.F32 or TypeRef.F64 => value.ToString(),
-            TypeRef.Char => value.AsChar().ToString(
+            TypeKind.F32 or TypeKind.F64 => value.ToString(),
+            TypeKind.Char => value.AsChar().ToString(
                 CultureInfo.InvariantCulture),
             _ => throw new InvalidOperationException(
                 "常量值类型无效。")

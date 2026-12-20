@@ -625,6 +625,12 @@ internal sealed class Lexer
             case ')':
                 return MakeToken(TokenKind.RightParen, start);
 
+            case '[':
+                return MakeToken(TokenKind.LeftBracket, start);
+
+            case ']':
+                return MakeToken(TokenKind.RightBracket, start);
+
             case '{':
                 return MakeToken(TokenKind.LeftBrace, start);
 

@@ -43,7 +43,20 @@ public static class OpCodeInfo
         new(OpCode.CallBuiltin, "call_builtin", 2),
         new(OpCode.Return, "return", 0),
         new(OpCode.ReturnVoid, "return_void", 0),
-        new(OpCode.Convert, "convert", 1)
+        new(OpCode.Convert, "convert", 1),
+        new(OpCode.ArrayNew, "array_new", 2),
+        new(OpCode.ArrayRepeat, "array_repeat", 1),
+        new(OpCode.ArrayLen, "array_len", 0),
+        new(OpCode.ArrayGet, "array_get", 0),
+        new(OpCode.ArraySet, "array_set", 0),
+        new(OpCode.ArrayPush, "array_push", 0),
+        new(OpCode.ArrayPop, "array_pop", 0),
+        new(OpCode.ArrayInsert, "array_insert", 0),
+        new(OpCode.ArrayRemove, "array_remove", 0),
+        new(OpCode.ArrayClear, "array_clear", 0),
+        new(OpCode.ArrayIsEmpty, "array_is_empty", 0),
+        new(OpCode.ArrayContains, "array_contains", 0),
+        new(OpCode.ArrayIndexOf, "array_index_of", 0)
     ];
 
     private static readonly IReadOnlyList<OpCodeDefinition> DefinitionList =

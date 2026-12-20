@@ -35,6 +35,11 @@ public sealed class ExamplesTests
             "fixed_types.ml",
             "120\n127\n250\n1.5\n0.3333333333333333\n" +
             "A\nA\n127.0\n"
+        ),
+        (
+            "arrays.ml",
+            "3\n20\n40\n40\n3\n15\n15\n" +
+            "true\n2\ntrue\n3\n"
         )
     ];
 

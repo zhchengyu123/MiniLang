@@ -16,6 +16,9 @@ public sealed class VmOptions
     /// <summary>默认最大执行指令数。</summary>
     public const long DefaultMaxSteps = 10_000_000;
 
+    /// <summary>默认单个数组的最大元素数量。</summary>
+    public const int DefaultMaxArrayLength = 1_000_000;
+
     /// <summary>程序 print 输出写入的文本写入器。</summary>
     public TextWriter Output { get; init; } = Console.Out;
 
@@ -44,4 +47,10 @@ public sealed class VmOptions
     /// 默认 10000000。
     /// </summary>
     public long? MaxSteps { get; init; } = DefaultMaxSteps;
+
+    /// <summary>
+    /// 单个数组最多容纳的元素数量；null 表示不限制。
+    /// 默认 1000000。
+    /// </summary>
+    public int? MaxArrayLength { get; init; } = DefaultMaxArrayLength;
 }

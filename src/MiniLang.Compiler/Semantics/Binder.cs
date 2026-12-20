@@ -23,9 +23,25 @@ namespace MiniLang.Compiler.Semantics;
 /// </summary>
 internal sealed class Binder
 {
+    private static readonly Dictionary<string, ArrayIntrinsic>
+        ArrayIntrinsicsByName = new(StringComparer.Ordinal)
+        {
+            ["len"] = ArrayIntrinsic.Len,
+            ["push"] = ArrayIntrinsic.Push,
+            ["pop"] = ArrayIntrinsic.Pop,
+            ["insert"] = ArrayIntrinsic.Insert,
+            ["remove"] = ArrayIntrinsic.Remove,
+            ["clear"] = ArrayIntrinsic.Clear,
+            ["isEmpty"] = ArrayIntrinsic.IsEmpty,
+            ["contains"] = ArrayIntrinsic.Contains,
+            ["indexOf"] = ArrayIntrinsic.IndexOf
+        };
+
     private static readonly HashSet<string> ReservedNames =
         new(
-            BuiltinCatalog.All.Select(item => item.SourceName),
+            BuiltinCatalog.All
+                .Select(item => item.SourceName)
+                .Concat(ArrayIntrinsicsByName.Keys),
             StringComparer.Ordinal);
 
     private readonly CompilationUnit _unit;
@@ -237,23 +253,27 @@ internal sealed class Binder
 
     private TypeRef BindVariableType(VariableDeclarationSyntax syntax)
     {
-        TypeRef initializerType = BindExpression(syntax.Initializer);
+        TypeRef? declaredType = syntax.Type?.Type;
+
+        if (declaredType is not null &&
+            !TypeRefInfo.IsValueType(declaredType))
+        {
+            throw Error(
+                syntax.Type!.Location,
+                "变量类型不能是 void。");
+        }
+
+        TypeRef initializerType = BindExpression(
+            syntax.Initializer,
+            declaredType);
         RequireValue(
             initializerType,
             syntax.Initializer.Location,
             "变量初始化器");
 
-        if (syntax.Type is null)
+        if (declaredType is null)
         {
             return initializerType;
-        }
-
-        TypeRef declaredType = syntax.Type.Type;
-        if (!TypeRefInfo.IsValueType(declaredType))
-        {
-            throw Error(
-                syntax.Type.Location,
-                "变量类型不能是 void。");
         }
 
         if (!CanConvert(initializerType, declaredType))
@@ -535,6 +555,10 @@ internal sealed class Binder
                 BindAssignmentStatement(assignment);
                 break;
 
+            case IndexAssignmentStatement indexAssignment:
+                BindIndexAssignmentStatement(indexAssignment);
+                break;
+
             case ExpressionStatement expressionStatement:
                 BindExpression(expressionStatement.Expression);
                 break;
@@ -659,7 +683,14 @@ internal sealed class Binder
             return;
         }
 
-        TypeRef valueType = BindExpression(statement.Value);
+        TypeRef? expectedReturnType =
+            context.IsInferenceMode ||
+            context.Function.ReturnType == TypeRef.Void
+                ? null
+                : context.Function.ReturnType;
+        TypeRef valueType = BindExpression(
+            statement.Value,
+            expectedReturnType);
         RequireValue(
             valueType,
             statement.Value.Location,
@@ -707,7 +738,9 @@ internal sealed class Binder
                 "未定义的变量 '" + statement.Name + "'。");
         }
 
-        TypeRef valueType = BindExpression(statement.Value);
+        TypeRef valueType = BindExpression(
+            statement.Value,
+            target.Type);
         RequireValue(
             valueType,
             statement.Value.Location,
@@ -724,7 +757,32 @@ internal sealed class Binder
         statement.Target = target;
     }
 
-    private TypeRef BindExpression(Expression expression)
+    private void BindIndexAssignmentStatement(
+        IndexAssignmentStatement statement)
+    {
+        TypeRef elementType = BindExpression(statement.Target);
+
+        TypeRef valueType = BindExpression(
+            statement.Value,
+            elementType);
+        RequireValue(
+            valueType,
+            statement.Value.Location,
+            "数组元素赋值右值");
+
+        if (valueType != elementType)
+        {
+            throw Error(
+                statement.Value.Location,
+                "数组元素类型为 " + TypeName(elementType) +
+                "，不能存入 " + TypeName(valueType) +
+                "（数组元素不做隐式转换）。");
+        }
+    }
+
+    private TypeRef BindExpression(
+        Expression expression,
+        TypeRef? expectedType = null)
     {
         TypeRef type = expression switch
         {
@@ -739,12 +797,161 @@ internal sealed class Binder
             ConversionExpression conversion =>
                 BindConversionExpression(conversion),
             CallExpression call => BindCallExpression(call),
+            ArrayLiteralExpression array =>
+                BindArrayLiteral(array, expectedType),
+            ArrayRepeatExpression repeat =>
+                BindArrayRepeatExpression(repeat),
+            IndexExpression index =>
+                BindIndexExpression(index),
             _ => throw new InvalidOperationException(
                 "未知的表达式节点。")
         };
 
         expression.Type = type;
         return type;
+    }
+
+    private TypeRef BindArrayLiteral(
+        ArrayLiteralExpression literal,
+        TypeRef? expectedType)
+    {
+        if (literal.Elements.Count == 0)
+        {
+            if (expectedType is null)
+            {
+                throw Error(
+                    literal.Location,
+                    "无法推断空数组字面量的类型，请添加类型标注。");
+            }
+
+            if (!expectedType.IsArray)
+            {
+                throw Error(
+                    literal.Location,
+                    "空数组字面量需要数组目标类型，实际为 " +
+                    TypeName(expectedType) + "。");
+            }
+
+            if (expectedType.IsFixedArray)
+            {
+                throw Error(
+                    literal.Location,
+                    "固定长度数组将在下一阶段支持。");
+            }
+
+            if (TypeRefInfo
+                .GetArrayElementType(expectedType)
+                .IsArray)
+            {
+                throw Error(
+                    literal.Location,
+                    "暂不支持嵌套数组。");
+            }
+
+            return expectedType;
+        }
+
+        TypeRef? elementType = null;
+
+        foreach (Expression element in literal.Elements)
+        {
+            TypeRef currentType = BindExpression(element);
+            RequireValue(
+                currentType,
+                element.Location,
+                "数组字面量元素");
+
+            if (currentType.IsArray)
+            {
+                throw Error(
+                    element.Location,
+                    "暂不支持嵌套数组。");
+            }
+
+            if (elementType is null)
+            {
+                elementType = currentType;
+                continue;
+            }
+
+            if (currentType != elementType)
+            {
+                throw Error(
+                    element.Location,
+                    "数组字面量元素类型必须一致：期望 " +
+                    TypeName(elementType) + "，实际为 " +
+                    TypeName(currentType) +
+                    "（数组元素不做隐式转换）。");
+            }
+        }
+
+        return TypeRef.DynamicArrayOf(elementType!);
+    }
+
+    private TypeRef BindArrayRepeatExpression(
+        ArrayRepeatExpression expression)
+    {
+        TypeRef valueType = BindExpression(expression.Value);
+        RequireValue(
+            valueType,
+            expression.Value.Location,
+            "数组重复元素");
+
+        if (valueType.IsArray)
+        {
+            throw Error(
+                expression.Value.Location,
+                "暂不支持嵌套数组。");
+        }
+
+        TypeRef countType = BindExpression(expression.Count);
+        RequireValue(
+            countType,
+            expression.Count.Location,
+            "数组重复数量");
+
+        if (!TypeRefInfo.IsInteger(countType))
+        {
+            throw Error(
+                expression.Count.Location,
+                "数组重复数量必须是整数类型，实际为 " +
+                TypeName(countType) + "。");
+        }
+
+        return TypeRef.DynamicArrayOf(valueType);
+    }
+
+    private TypeRef BindIndexExpression(IndexExpression expression)
+    {
+        TypeRef arrayType = BindExpression(expression.Array);
+        RequireValue(
+            arrayType,
+            expression.Array.Location,
+            "数组下标访问目标");
+
+        if (!arrayType.IsArray)
+        {
+            throw Error(
+                expression.Array.Location,
+                "下标访问的目标必须是数组，实际为 " +
+                TypeName(arrayType) + "。");
+        }
+
+        TypeRef indexType = BindExpression(expression.Index);
+        RequireValue(
+            indexType,
+            expression.Index.Location,
+            "数组下标");
+
+        if (!TypeRefInfo.IsInteger(indexType))
+        {
+            throw Error(
+                expression.Index.Location,
+                "数组下标必须是整数类型，实际为 " +
+                TypeName(indexType) + "。");
+        }
+
+        return TypeRefInfo.GetArrayElementType(arrayType);
     }
 
     private static TypeRef BindIntLiteral(IntLiteralExpression literal)
@@ -1029,6 +1236,15 @@ internal sealed class Binder
 
             case BinaryOperator.Equal:
             case BinaryOperator.NotEqual:
+                if (leftType.IsArray || rightType.IsArray)
+                {
+                    throw Error(
+                        expression.OperatorLocation,
+                        "暂不支持数组的相等比较，实际为 " +
+                        TypeName(leftType) + " 和 " +
+                        TypeName(rightType) + "。");
+                }
+
                 if (leftType == rightType ||
                     IsIntRealPair(leftType, rightType))
                 {
@@ -1083,17 +1299,39 @@ internal sealed class Binder
     {
         var argumentTypes = new TypeRef[expression.Arguments.Count];
 
+        FunctionSymbol? expectedFunction = null;
+        if (_functionsByName.TryGetValue(
+                expression.Name,
+                out FunctionSymbol? signature) &&
+            signature.IsSignatureAvailable &&
+            signature.ParameterTypes.Count == expression.Arguments.Count)
+        {
+            expectedFunction = signature;
+        }
+
         for (int index = 0;
              index < expression.Arguments.Count;
              index++)
         {
             TypeRef argumentType =
-                BindExpression(expression.Arguments[index]);
+                BindExpression(
+                    expression.Arguments[index],
+                    expectedFunction?.ParameterTypes[index]);
             RequireValue(
                 argumentType,
                 expression.Arguments[index].Location,
                 "函数实参");
             argumentTypes[index] = argumentType;
+        }
+
+        if (ArrayIntrinsicsByName.TryGetValue(
+                expression.Name,
+                out ArrayIntrinsic intrinsic))
+        {
+            return BindArrayIntrinsic(
+                expression,
+                intrinsic,
+                argumentTypes);
         }
 
         if (_functionsByName.TryGetValue(
@@ -1159,6 +1397,206 @@ internal sealed class Binder
 
         expression.Builtin = builtin;
         return builtin.ReturnType;
+    }
+
+    private TypeRef BindArrayIntrinsic(
+        CallExpression expression,
+        ArrayIntrinsic intrinsic,
+        TypeRef[] argumentTypes)
+    {
+        TypeRef resultType;
+
+        switch (intrinsic)
+        {
+            case ArrayIntrinsic.Len:
+                RequireIntrinsicArity(expression, 1);
+                RequireArrayArgument(
+                    expression,
+                    argumentTypes,
+                    0);
+                resultType = TypeRef.Int;
+                break;
+
+            case ArrayIntrinsic.Push:
+                RequireIntrinsicArity(expression, 2);
+                RequireExactArrayElementArgument(
+                    expression,
+                    argumentTypes,
+                    1,
+                    RequireArrayArgument(
+                        expression,
+                        argumentTypes,
+                        0));
+                resultType = TypeRef.Void;
+                break;
+
+            case ArrayIntrinsic.Pop:
+                RequireIntrinsicArity(expression, 1);
+                resultType = RequireArrayArgument(
+                    expression,
+                    argumentTypes,
+                    0);
+                break;
+
+            case ArrayIntrinsic.Insert:
+                RequireIntrinsicArity(expression, 3);
+                TypeRef insertElementType = RequireArrayArgument(
+                    expression,
+                    argumentTypes,
+                    0);
+                RequireIntegerArgument(
+                    expression,
+                    argumentTypes,
+                    1);
+                RequireExactArrayElementArgument(
+                    expression,
+                    argumentTypes,
+                    2,
+                    insertElementType);
+                resultType = TypeRef.Void;
+                break;
+
+            case ArrayIntrinsic.Remove:
+                RequireIntrinsicArity(expression, 2);
+                TypeRef removeElementType = RequireArrayArgument(
+                    expression,
+                    argumentTypes,
+                    0);
+                RequireIntegerArgument(
+                    expression,
+                    argumentTypes,
+                    1);
+                resultType = removeElementType;
+                break;
+
+            case ArrayIntrinsic.Clear:
+                RequireIntrinsicArity(expression, 1);
+                RequireArrayArgument(
+                    expression,
+                    argumentTypes,
+                    0);
+                resultType = TypeRef.Void;
+                break;
+
+            case ArrayIntrinsic.IsEmpty:
+                RequireIntrinsicArity(expression, 1);
+                RequireArrayArgument(
+                    expression,
+                    argumentTypes,
+                    0);
+                resultType = TypeRef.Bool;
+                break;
+
+            case ArrayIntrinsic.Contains:
+                RequireIntrinsicArity(expression, 2);
+                RequireExactArrayElementArgument(
+                    expression,
+                    argumentTypes,
+                    1,
+                    RequireArrayArgument(
+                        expression,
+                        argumentTypes,
+                        0));
+                resultType = TypeRef.Bool;
+                break;
+
+            case ArrayIntrinsic.IndexOf:
+                RequireIntrinsicArity(expression, 2);
+                RequireExactArrayElementArgument(
+                    expression,
+                    argumentTypes,
+                    1,
+                    RequireArrayArgument(
+                        expression,
+                        argumentTypes,
+                        0));
+                resultType = TypeRef.Int;
+                break;
+
+            default:
+                throw new InvalidOperationException(
+                    "未知的数组内建函数。");
+        }
+
+        expression.Intrinsic = intrinsic;
+        return resultType;
+    }
+
+    private static void RequireIntrinsicArity(
+        CallExpression expression,
+        int expected)
+    {
+        if (expression.Arguments.Count != expected)
+        {
+            throw Error(
+                expression.Location,
+                "函数 '" + expression.Name + "' 需要 " +
+                expected + " 个参数，但提供了 " +
+                expression.Arguments.Count + " 个。");
+        }
+    }
+
+    private static TypeRef RequireArrayArgument(
+        CallExpression expression,
+        TypeRef[] argumentTypes,
+        int index)
+    {
+        TypeRef type = argumentTypes[index];
+
+        if (!type.IsArray)
+        {
+            throw Error(
+                expression.Arguments[index].Location,
+                "函数 '" + expression.Name + "' 的第 " +
+                (index + 1) + " 个参数必须是数组，实际为 " +
+                TypeName(type) + "。");
+        }
+
+        TypeRef elementType =
+            TypeRefInfo.GetArrayElementType(type);
+
+        if (elementType.IsArray)
+        {
+            throw Error(
+                expression.Arguments[index].Location,
+                "暂不支持嵌套数组。");
+        }
+
+        return elementType;
+    }
+
+    private static void RequireExactArrayElementArgument(
+        CallExpression expression,
+        TypeRef[] argumentTypes,
+        int index,
+        TypeRef elementType)
+    {
+        if (argumentTypes[index] != elementType)
+        {
+            throw Error(
+                expression.Arguments[index].Location,
+                "函数 '" + expression.Name + "' 的第 " +
+                (index + 1) + " 个参数类型为 " +
+                TypeName(argumentTypes[index]) +
+                "，但数组元素类型是 " +
+                TypeName(elementType) +
+                "（数组元素不做隐式转换）。");
+        }
+    }
+
+    private static void RequireIntegerArgument(
+        CallExpression expression,
+        TypeRef[] argumentTypes,
+        int index)
+    {
+        if (!TypeRefInfo.IsInteger(argumentTypes[index]))
+        {
+            throw Error(
+                expression.Arguments[index].Location,
+                "函数 '" + expression.Name + "' 的第 " +
+                (index + 1) + " 个参数必须是整数类型，实际为 " +
+                TypeName(argumentTypes[index]) + "。");
+        }
     }
 
     private static BuiltinDescriptor ResolveBuiltinOverload(

@@ -33,17 +33,22 @@ internal sealed partial class AssemblyParser
             AssemblyTokenKind.Colon,
             lineNumber,
             ".const 常量名后需要 ':'。");
-        AssemblyToken typeToken = Expect(
+        int typeColumn = TokenAt(tokens, index).Column;
+        TypeRef type = ParseType(
             tokens,
             ref index,
-            AssemblyTokenKind.Identifier,
-            lineNumber,
-            ".const 需要常量类型。");
-        TypeRef type = ParseType(
-            typeToken,
             lineNumber,
             allowVoid: false,
-            "常量");
+            "常量",
+            ".const 需要常量类型。");
+
+        if (type.IsArray)
+        {
+            throw Error(
+                lineNumber,
+                typeColumn,
+                "数组不能作为常量类型。");
+        }
         Expect(
             tokens,
             ref index,
@@ -89,17 +94,13 @@ internal sealed partial class AssemblyParser
             AssemblyTokenKind.Colon,
             lineNumber,
             ".global 变量名后需要 ':'。");
-        AssemblyToken typeToken = Expect(
+        TypeRef type = ParseType(
             tokens,
             ref index,
-            AssemblyTokenKind.Identifier,
-            lineNumber,
-            ".global 需要变量类型。");
-        TypeRef type = ParseType(
-            typeToken,
             lineNumber,
             allowVoid: false,
-            "全局变量");
+            "全局变量",
+            ".global 需要变量类型。");
         EnsureEndOfLine(tokens, index, lineNumber);
 
         int globalIndex = _globals.Count;
@@ -163,39 +164,39 @@ internal sealed partial class AssemblyParser
             return Value.FromChar((int)value);
         }
 
-        switch (type)
+        switch (type.Kind)
         {
-            case TypeRef.Int:
+            case TypeKind.Int:
                 return Value.FromInt(ParseIntegerLiteral(
                     tokens,
                     ref index,
                     lineNumber));
 
-            case TypeRef.Real:
+            case TypeKind.Real:
                 return Value.FromReal(ParseRealLiteral(
                     tokens,
                     ref index,
                     lineNumber));
 
-            case TypeRef.F32:
+            case TypeKind.F32:
                 return Value.FromF32(ParseF32Literal(
                     tokens,
                     ref index,
                     lineNumber));
 
-            case TypeRef.F64:
+            case TypeKind.F64:
                 return Value.FromF64(ParseF64Literal(
                     tokens,
                     ref index,
                     lineNumber));
 
-            case TypeRef.Bool:
+            case TypeKind.Bool:
                 return Value.FromBool(ParseBoolLiteral(
                     tokens,
                     ref index,
                     lineNumber));
 
-            case TypeRef.String:
+            case TypeKind.String:
                 return Value.FromString(ParseStringLiteral(
                     tokens,
                     ref index,

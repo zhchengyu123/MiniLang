@@ -187,6 +187,32 @@ internal sealed class CodeGenerator
             return;
         }
 
+        if (symbol.ReturnType.IsArray)
+        {
+            if (!symbol.ReturnType.IsDynamicArray)
+            {
+                throw new InvalidOperationException(
+                    "固定长度数组返回类型将在下一阶段支持。");
+            }
+
+            TypeRef elementType =
+                TypeRefInfo.GetArrayElementType(symbol.ReturnType);
+
+            if (elementType.IsArray)
+            {
+                throw new InvalidOperationException(
+                    "暂不支持嵌套数组返回类型。");
+            }
+
+            builder.Emit(
+                OpCode.ArrayNew,
+                location,
+                TypeRefInfo.GetScalarCode(elementType),
+                0);
+            builder.Emit(OpCode.Return, location);
+            return;
+        }
+
         int constantIndex = _constants.Add(
             DefaultValue(symbol.ReturnType));
 
@@ -203,15 +229,15 @@ internal sealed class CodeGenerator
                 BigInteger.Zero);
         }
 
-        return type switch
+        return type.Kind switch
         {
-            TypeRef.Int => Value.FromInt(BigInteger.Zero),
-            TypeRef.Real => Value.FromReal(BigReal.Zero),
-            TypeRef.Bool => Value.FromBool(false),
-            TypeRef.String => Value.FromString(string.Empty),
-            TypeRef.F32 => Value.FromF32(0.0f),
-            TypeRef.F64 => Value.FromF64(0.0),
-            TypeRef.Char => Value.FromChar(0),
+            TypeKind.Int => Value.FromInt(BigInteger.Zero),
+            TypeKind.Real => Value.FromReal(BigReal.Zero),
+            TypeKind.Bool => Value.FromBool(false),
+            TypeKind.String => Value.FromString(string.Empty),
+            TypeKind.F32 => Value.FromF32(0.0f),
+            TypeKind.F64 => Value.FromF64(0.0),
+            TypeKind.Char => Value.FromChar(0),
             _ => throw new InvalidOperationException(
                 "非 void 函数返回类型无效。")
         };
@@ -304,6 +330,10 @@ internal sealed class CodeGenerator
 
             case AssignmentStatement assignment:
                 GenerateAssignmentStatement(assignment);
+                break;
+
+            case IndexAssignmentStatement indexAssignment:
+                GenerateIndexAssignmentStatement(indexAssignment);
                 break;
 
             case ExpressionStatement expressionStatement:
@@ -563,6 +593,18 @@ internal sealed class CodeGenerator
                 GenerateCallExpression(call);
                 break;
 
+            case ArrayLiteralExpression array:
+                GenerateArrayLiteralExpression(array);
+                break;
+
+            case ArrayRepeatExpression repeat:
+                GenerateArrayRepeatExpression(repeat);
+                break;
+
+            case IndexExpression index:
+                GenerateIndexExpression(index);
+                break;
+
             default:
                 throw new InvalidOperationException(
                     "未知的表达式节点。");
@@ -580,17 +622,17 @@ internal sealed class CodeGenerator
     private static Value CreateRealLiteralValue(
         RealLiteralExpression literal)
     {
-        return literal.Type switch
+        return literal.Type.Kind switch
         {
-            TypeRef.Real => Value.FromReal(
+            TypeKind.Real => Value.FromReal(
                 literal.Value ??
                 throw new InvalidOperationException(
                     "实数常量没有绑定值。")),
-            TypeRef.F32 => Value.FromF32(
+            TypeKind.F32 => Value.FromF32(
                 (float)(literal.FloatingValue ??
                     throw new InvalidOperationException(
                         "f32 常量没有绑定值。"))),
-            TypeRef.F64 => Value.FromF64(
+            TypeKind.F64 => Value.FromF64(
                 literal.FloatingValue ??
                 throw new InvalidOperationException(
                     "f64 常量没有绑定值。")),
@@ -741,7 +783,7 @@ internal sealed class CodeGenerator
             _currentFunction!.Emit(
                 OpCode.Convert,
                 expression.Location,
-                (int)expression.TargetType);
+                TypeRefInfo.GetScalarCode(expression.TargetType));
         }
     }
 
@@ -771,6 +813,19 @@ internal sealed class CodeGenerator
 
     private void GenerateCallExpression(CallExpression expression)
     {
+        if (expression.Intrinsic is ArrayIntrinsic intrinsic)
+        {
+            foreach (Expression argument in expression.Arguments)
+            {
+                GenerateExpression(argument);
+            }
+
+            _currentFunction!.Emit(
+                GetArrayIntrinsicOpCode(intrinsic),
+                expression.Location);
+            return;
+        }
+
         IReadOnlyList<TypeRef> parameterTypes;
         FunctionSymbol? userFunction = expression.UserFunction;
         BuiltinDescriptor? builtin = expression.Builtin;
@@ -823,6 +878,96 @@ internal sealed class CodeGenerator
                 (int)builtin!.Id,
                 builtin.Arity);
         }
+    }
+
+    private void GenerateIndexAssignmentStatement(
+        IndexAssignmentStatement statement)
+    {
+        GenerateExpression(statement.Target.Array);
+        GenerateExpression(statement.Target.Index);
+        GenerateExpression(statement.Value);
+
+        _currentFunction!.Emit(
+            OpCode.ArraySet,
+            statement.Location);
+    }
+
+    private void GenerateArrayLiteralExpression(
+        ArrayLiteralExpression expression)
+    {
+        if (!expression.Type.IsDynamicArray)
+        {
+            throw new InvalidOperationException(
+                "数组字面量必须是可变长度数组类型。");
+        }
+
+        TypeRef elementType =
+            TypeRefInfo.GetArrayElementType(expression.Type);
+
+        foreach (Expression element in expression.Elements)
+        {
+            GenerateExpression(element);
+            EmitConversion(
+                element.Type,
+                elementType,
+                element.Location);
+        }
+
+        _currentFunction!.Emit(
+            OpCode.ArrayNew,
+            expression.Location,
+            TypeRefInfo.GetScalarCode(elementType),
+            expression.Elements.Count);
+    }
+
+    private void GenerateArrayRepeatExpression(
+        ArrayRepeatExpression expression)
+    {
+        if (!expression.Type.IsDynamicArray)
+        {
+            throw new InvalidOperationException(
+                "重复数组字面量必须是可变长度数组类型。");
+        }
+
+        TypeRef elementType =
+            TypeRefInfo.GetArrayElementType(expression.Type);
+
+        GenerateExpression(expression.Value);
+        GenerateExpression(expression.Count);
+
+        _currentFunction!.Emit(
+            OpCode.ArrayRepeat,
+            expression.Location,
+            TypeRefInfo.GetScalarCode(elementType));
+    }
+
+    private void GenerateIndexExpression(IndexExpression expression)
+    {
+        GenerateExpression(expression.Array);
+        GenerateExpression(expression.Index);
+
+        _currentFunction!.Emit(
+            OpCode.ArrayGet,
+            expression.Location);
+    }
+
+    private static OpCode GetArrayIntrinsicOpCode(
+        ArrayIntrinsic intrinsic)
+    {
+        return intrinsic switch
+        {
+            ArrayIntrinsic.Len => OpCode.ArrayLen,
+            ArrayIntrinsic.Push => OpCode.ArrayPush,
+            ArrayIntrinsic.Pop => OpCode.ArrayPop,
+            ArrayIntrinsic.Insert => OpCode.ArrayInsert,
+            ArrayIntrinsic.Remove => OpCode.ArrayRemove,
+            ArrayIntrinsic.Clear => OpCode.ArrayClear,
+            ArrayIntrinsic.IsEmpty => OpCode.ArrayIsEmpty,
+            ArrayIntrinsic.Contains => OpCode.ArrayContains,
+            ArrayIntrinsic.IndexOf => OpCode.ArrayIndexOf,
+            _ => throw new InvalidOperationException(
+                "未知的数组内建函数。")
+        };
     }
 
     private void EmitPushConstant(

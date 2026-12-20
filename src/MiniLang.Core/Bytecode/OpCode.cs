@@ -94,5 +94,50 @@ public enum OpCode : byte
     ReturnVoid = 0x1C,
 
     /// <summary>显式类型转换；操作数：目标类型编码。</summary>
-    Convert = 0x1D
+    Convert = 0x1D,
+
+    /// <summary>
+    /// 创建可变长度数组；操作数：元素标量类型编码、元素数量。
+    /// 操作数栈顶的 count 个值按顺序成为数组元素。
+    /// </summary>
+    ArrayNew = 0x1E,
+
+    /// <summary>
+    /// 创建重复元素的可变长度数组；操作数：元素标量类型编码。
+    /// 栈顶依次为元素值、重复数量。
+    /// </summary>
+    ArrayRepeat = 0x1F,
+
+    /// <summary>取得数组长度。</summary>
+    ArrayLen = 0x20,
+
+    /// <summary>按下标读取数组元素。</summary>
+    ArrayGet = 0x21,
+
+    /// <summary>按下标写入数组元素。</summary>
+    ArraySet = 0x22,
+
+    /// <summary>在数组末尾追加元素。</summary>
+    ArrayPush = 0x23,
+
+    /// <summary>弹出并返回数组末尾元素。</summary>
+    ArrayPop = 0x24,
+
+    /// <summary>在指定位置插入元素。</summary>
+    ArrayInsert = 0x25,
+
+    /// <summary>删除并返回指定位置的元素。</summary>
+    ArrayRemove = 0x26,
+
+    /// <summary>清空数组。</summary>
+    ArrayClear = 0x27,
+
+    /// <summary>判断数组是否为空。</summary>
+    ArrayIsEmpty = 0x28,
+
+    /// <summary>判断数组是否包含某个元素。</summary>
+    ArrayContains = 0x29,
+
+    /// <summary>查找元素在数组中的第一个下标，不存在时返回 -1。</summary>
+    ArrayIndexOf = 0x2A
 }

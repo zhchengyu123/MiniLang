@@ -489,17 +489,13 @@ internal sealed partial class AssemblyParser
                     AssemblyTokenKind.Colon,
                     lineNumber,
                     "参数名后需要 ':'。");
-                AssemblyToken parameterTypeToken = Expect(
+                TypeRef parameterType = ParseType(
                     tokens,
                     ref index,
-                    AssemblyTokenKind.Identifier,
-                    lineNumber,
-                    "参数需要类型。");
-                TypeRef parameterType = ParseType(
-                    parameterTypeToken,
                     lineNumber,
                     allowVoid: false,
-                    "参数");
+                    "参数",
+                    "参数需要类型。");
                 parameters.Add(new AssemblyParameter(
                     parameterName.Text,
                     parameterType));
@@ -532,17 +528,13 @@ internal sealed partial class AssemblyParser
             AssemblyTokenKind.Arrow,
             lineNumber,
             ".func 的参数列表后需要 '->'。");
-        AssemblyToken returnTypeToken = Expect(
+        TypeRef returnType = ParseType(
             tokens,
             ref index,
-            AssemblyTokenKind.Identifier,
-            lineNumber,
-            "需要返回类型。");
-        TypeRef returnType = ParseType(
-            returnTypeToken,
             lineNumber,
             allowVoid: true,
-            "返回");
+            "返回",
+            "需要返回类型。");
         EnsureEndOfLine(tokens, index, lineNumber);
 
         var function = new AssemblyFunction(
@@ -607,17 +599,13 @@ internal sealed partial class AssemblyParser
             AssemblyTokenKind.Colon,
             lineNumber,
             "局部变量名后需要 ':'。");
-        AssemblyToken typeToken = Expect(
+        TypeRef type = ParseType(
             tokens,
             ref index,
-            AssemblyTokenKind.Identifier,
-            lineNumber,
-            "局部变量需要类型。");
-        TypeRef type = ParseType(
-            typeToken,
             lineNumber,
             allowVoid: false,
-            "局部变量");
+            "局部变量",
+            "局部变量需要类型。");
         EnsureEndOfLine(tokens, index, lineNumber);
 
         int slotIndex =
@@ -831,11 +819,11 @@ internal sealed partial class AssemblyParser
                 ref index,
                 AssemblyTokenKind.Number,
                 lineNumber,
-                "调用参数数量必须是非负整数。");
+                "该指令的第二个操作数必须是非负整数。");
             int argumentCount = ParseNonNegativeInt(
                 argumentToken,
                 lineNumber,
-                "调用参数数量必须是非负整数。");
+                "该指令的第二个操作数必须是非负整数。");
             EnsureEndOfLine(tokens, index, lineNumber);
             instruction = new AssemblyInstruction(
                 code,
@@ -1109,12 +1097,43 @@ internal sealed partial class AssemblyParser
 
                 return new Instruction(
                     instruction.Code,
-                    (int)targetType);
+                    TypeRefInfo.GetScalarCode(targetType));
             }
+
+            case OpCode.ArrayNew:
+                return new Instruction(
+                    instruction.Code,
+                    ResolveArrayElementType(instruction),
+                    instruction.ArgumentCount);
+
+            case OpCode.ArrayRepeat:
+                return new Instruction(
+                    instruction.Code,
+                    ResolveArrayElementType(instruction));
 
             default:
                 return new Instruction(instruction.Code);
         }
+    }
+
+    private int ResolveArrayElementType(
+        AssemblyInstruction instruction)
+    {
+        string symbol = instruction.SymbolName!;
+
+        if (!TypeRefInfo.TryParseKeyword(
+                symbol,
+                out TypeRef elementType) ||
+            !TypeRefInfo.IsValueType(elementType))
+        {
+            throw Error(
+                instruction.Line,
+                instruction.SymbolColumn,
+                "数组指令需要有效的标量元素类型，实际为 '" +
+                symbol + "'。");
+        }
+
+        return TypeRefInfo.GetScalarCode(elementType);
     }
 
     private int ResolveConstant(AssemblyInstruction instruction)
@@ -1234,11 +1253,25 @@ internal sealed partial class AssemblyParser
     }
 
     private TypeRef ParseType(
-        AssemblyToken token,
+        IReadOnlyList<AssemblyToken> tokens,
+        ref int index,
         int lineNumber,
         bool allowVoid,
-        string context)
+        string context,
+        string missingMessage)
     {
+        AssemblyToken token = TokenAt(tokens, index);
+
+        if (token.Kind != AssemblyTokenKind.Identifier)
+        {
+            throw Error(
+                lineNumber,
+                token.Column,
+                missingMessage);
+        }
+
+        index++;
+
         if (!TypeRefInfo.TryParseKeyword(
                 token.Text,
                 out TypeRef type))
@@ -1247,6 +1280,37 @@ internal sealed partial class AssemblyParser
                 lineNumber,
                 token.Column,
                 context + "类型无效：'" + token.Text + "'。");
+        }
+
+        if (TokenAt(tokens, index).Kind ==
+            AssemblyTokenKind.LeftBracket)
+        {
+            index++;
+            Expect(
+                tokens,
+                ref index,
+                AssemblyTokenKind.RightBracket,
+                lineNumber,
+                "数组类型需要 '[]'。");
+
+            if (type == TypeRef.Void)
+            {
+                throw Error(
+                    lineNumber,
+                    token.Column,
+                    "数组元素类型不能是 void。");
+            }
+
+            type = TypeRef.DynamicArrayOf(type);
+
+            if (TokenAt(tokens, index).Kind ==
+                AssemblyTokenKind.LeftBracket)
+            {
+                throw Error(
+                    lineNumber,
+                    TokenAt(tokens, index).Column,
+                    "暂不支持嵌套数组类型。");
+            }
         }
 
         if (!allowVoid && type == TypeRef.Void)

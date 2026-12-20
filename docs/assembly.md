@@ -92,6 +92,10 @@
 - `bool`：`true` 或 `false`；
 - `string`：双引号字符串，支持 `\"`、`\\`、`\n`、`\r`、`\t`、`\uXXXX`。
 
+数组类型记作 `T[]`（例如 `i32[]`），但数组是运行时值，不能用于 `.const`；
+数组由 `array_new` 和 `array_repeat` 指令创建。当前只支持标量元素类型和
+可变长度数组，嵌套数组类型和固定长度数组类型尚未开放。
+
 `push` 只接受常量名，不能直接写立即数：
 
 ```text
@@ -105,7 +109,8 @@ push c0
 ```
 
 按声明顺序建立全局槽。全局变量名必须唯一，类型必须是任意值类型
-（不能是 `void`）；全局变量没有初始值，运行时由 `init_global` 初始化。
+（不能是 `void`，可以是数组）；全局变量没有初始值，运行时由
+`init_global` 初始化。
 
 ### 1.6 `.func` / `.local` / `.endfunc`
 
@@ -120,6 +125,8 @@ push c0
 - 参数按从左到右先占槽，`.local` 按声明顺序随后占槽。
 - 参数与局部变量不能同名；函数名不能重复。
 - 返回类型可以是 `void`；参数和局部变量类型不能是 `void`。
+- 参数、局部变量和返回类型可以是数组类型，例如 `values: i32[]`；
+  当前数组元素类型只能是标量类型，且不支持嵌套数组类型。
 - `.local` 必须出现在第一个标签、第一个 `.loc` 或第一条指令之前。
 - 每个函数至少需要一条指令。
 - 函数体内不能出现其他 `.func`，也不能出现 `.precision`/`.entry`/`.file`/
@@ -183,6 +190,9 @@ return_void
 | `eq`、`ne`、`lt`、`le`、`gt`、`ge` | 无 | 比较 |
 | `not`、`i2r` | 无 | 布尔非、int 转 real |
 | `convert` | 类型名 | 显式类型转换，例如 `convert i32`、`convert char` |
+| `array_new` | 元素类型名, 元素数量 | 创建可变长度数组；先按顺序压入元素，再执行指令 |
+| `array_repeat` | 元素类型名 | 创建重复元素数组；先压入元素，再压入重复数量 |
+| `array_len`、`array_get`、`array_set`、`array_push`、`array_pop`、`array_insert`、`array_remove`、`array_clear`、`array_is_empty`、`array_contains`、`array_index_of` | 无 | 数组操作；栈效果见 [bytecode.md](bytecode.md) |
 | `jump`、`jump_if_false` | 标签名 | 目标为函数内指令索引 |
 | `call` | 函数名, 参数数量 | 目标函数必须存在，数量必须匹配 |
 | `call_builtin` | 内置符号名, 参数数量 | 符号和数量必须匹配 |
@@ -195,6 +205,9 @@ return_void
 汇编器不进行静态栈类型检查。符号、索引、调用数量和内置符号会在第二遍
 解析；栈形状和实际类型由 VM 在运行时检查。因此，某些结构合法但栈类型
 不匹配的 `.mlasm` 仍能汇编成功，但执行时会报告运行时错误。
+
+数组元素类型操作数只接受标量类型名，例如 `array_new i32, 2`、
+`array_repeat i32`；数组元素值在运行时按元素类型检查。
 
 ## 3. 字面量细节
 
@@ -263,6 +276,8 @@ return_void
   `int` 和固定宽度整数使用十进制，固定宽度浮点使用能够唯一还原该值的
   最短十进制表示（有限整数值补 `.0`），`char` 使用十进制码点，
   `bool` 使用 `true`/`false`。
+- 数组类型统一输出为 `T[]` 形式；`array_new i32, 2` 和
+  `array_repeat i32` 使用第 2 节的文本形式。
 
 因此，对于任意合法模块 `M`，`Assemble(Disassemble(M))` 应产生与 `M`
 等价的数据；对于规范文本 `T`，`Disassemble(Assemble(T))` 应等于 `T`。
@@ -292,6 +307,29 @@ return_void
     return_void
 .endfunc
 ```
+
+数组示例：
+
+```text
+.precision 50
+.entry main
+.const one: i32 = 1
+
+.global values: i32[]
+
+.func main() -> void
+    push one
+    push one
+    array_repeat i32
+    init_global values
+    load_global values
+    array_len
+    call_builtin print_int, 1
+    return_void
+.endfunc
+```
+
+上面的程序创建一个只含一个 `i32` 元素的可变长度数组，并打印其长度（`1`）。
 
 对应的汇编命令行示例：
 

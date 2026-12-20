@@ -47,6 +47,12 @@ public static class ModuleValidator
         {
             Value value = module.Constants[index];
 
+            if (value.Type.IsArray)
+            {
+                throw Fail(
+                    "常量 " + index + " 不能是数组。");
+            }
+
             if (!TypeRefInfo.IsValid(value.Type) ||
                 !TypeRefInfo.IsValueType(value.Type))
             {
@@ -352,13 +358,31 @@ public static class ModuleValidator
                 break;
 
             case OpCode.Convert:
-                if (!TypeRefInfo.IsCastTarget(
-                        (TypeRef)instruction.Operand1))
+                if (!TypeRefInfo.TryGetScalarType(
+                        instruction.Operand1,
+                        out TypeRef targetType) ||
+                    !TypeRefInfo.IsCastTarget(targetType))
                 {
                     throw Fail(
                         "函数 '" + function.Name + "' 的第 " +
                         instructionIndex +
                         " 条 convert 指令的目标类型无效：" +
+                        instruction.Operand1 + "。");
+                }
+
+                break;
+
+            case OpCode.ArrayNew:
+            case OpCode.ArrayRepeat:
+                if (!TypeRefInfo.TryGetScalarType(
+                        instruction.Operand1,
+                        out TypeRef elementType) ||
+                    !TypeRefInfo.IsValueType(elementType))
+                {
+                    throw Fail(
+                        "函数 '" + function.Name + "' 的第 " +
+                        instructionIndex +
+                        " 条数组创建指令的元素类型无效：" +
                         instruction.Operand1 + "。");
                 }
 

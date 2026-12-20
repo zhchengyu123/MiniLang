@@ -920,6 +920,213 @@ public sealed class VmTests
             ExecuteHandcrafted(invalidBuiltinCall).ErrorMessage);
     }
 
+    [Fact]
+    public void Vm_ArrayOperationsAndReferenceSemantics()
+    {
+        const string source = """
+            var a: i32[] = [1i32, 2i32, 3i32];
+            var alias: i32[] = a;
+            alias[1] = 20i32;
+            push(alias, 4i32);
+            print(a[1]);
+            print(len(a));
+            print(a[3]);
+            print(contains(a, 20i32));
+            print(indexOf(a, 20i32));
+            print(indexOf(a, 99i32));
+            insert(a, 1, 7i32);
+            print(a[1]);
+            print(remove(a, 1));
+            print(len(a));
+            print(pop(a));
+            clear(a);
+            print(len(a));
+            print(isEmpty(a));
+            """;
+
+        Assert.Equal(
+            "20\n4\n4\ntrue\n1\n-1\n7\n7\n4\n4\n0\ntrue\n",
+            Run(source));
+    }
+
+    [Fact]
+    public void Vm_ArraysSupportAllScalarElementTypes()
+    {
+        const string source = """
+            var a: int[] = [1, 2];
+            var b: real[] = [1.5, 2.5];
+            var c: bool[] = [true, false];
+            var d: string[] = ["x", "y"];
+            var e: i8[] = [-1i8];
+            var f: i16[] = [2i16];
+            var g: i32[] = [3i32];
+            var h: i64[] = [4i64];
+            var i: i128[] = [5i128];
+            var j: u8[] = [6u8];
+            var k: u16[] = [7u16];
+            var l: u32[] = [8u32];
+            var m: u64[] = [9u64];
+            var n: u128[] = [10u128];
+            var o: f32[] = [1.5f32];
+            var p: f64[] = [2.5f64];
+            var q: char[] = ['A'];
+            print(len(a));
+            print(b[1]);
+            print(c[0]);
+            print(d[1]);
+            print(e[0]);
+            print(f[0]);
+            print(g[0]);
+            print(h[0]);
+            print(i[0]);
+            print(j[0]);
+            print(k[0]);
+            print(l[0]);
+            print(m[0]);
+            print(n[0]);
+            print(o[0]);
+            print(p[0]);
+            print(q[0]);
+            print(contains(c, false));
+            print(indexOf(d, "y"));
+            print(contains(b, 2.5));
+            print(contains(q, 'A'));
+            """;
+
+        Assert.Equal(
+            "2\n2.5\ntrue\ny\n-1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n" +
+            "1.5\n2.5\nA\ntrue\n1\ntrue\ntrue\n",
+            Run(source));
+    }
+
+    [Fact]
+    public void Vm_ArrayFunctionsValuesAndAssignmentContexts()
+    {
+        const string source = """
+            fn make() -> i32[] {
+                return [1i32, 2i32];
+            }
+            fn empty() -> i32[] {
+                return [];
+            }
+            fn inferred() {
+                return [7i32];
+            }
+            fn sum(values: i32[]) -> i32 {
+                var total: i32 = 0i32;
+                for (var i: int = 0; i < len(values); i = i + 1) {
+                    total = total + values[i];
+                }
+                return total;
+            }
+            fn fill(values: i32[]) {
+                push(values, 3i32);
+            }
+            fn take(values: i32[]) {
+                print(len(values));
+            }
+            var a: i32[] = make();
+            fill(a);
+            print(sum(a));
+            var b: i32[] = empty();
+            print(isEmpty(b));
+            a = [];
+            print(isEmpty(a));
+            insert(a, 0, 5i32);
+            print(a[0]);
+            var c: i32[] = inferred();
+            print(c[0]);
+            take([]);
+            """;
+
+        Assert.Equal("6\ntrue\ntrue\n5\n7\n0\n", Run(source));
+    }
+
+    [Fact]
+    public void Vm_ArrayIndexesAndRepeatLiterals()
+    {
+        const string source = """
+            var a: i32[] = [10i32, 20i32, 30i32];
+            var small: u8 = 1u8;
+            var large: u128 = 2u128;
+            print(a[small]);
+            print(a[large]);
+            print(a[1 + 1]);
+            var repeated: i32[] = [5i32; 3];
+            print(len(repeated));
+            print(repeated[2]);
+            var zero: i32[] = [0i32; 0];
+            print(isEmpty(zero));
+            insert(a, len(a), 40i32);
+            print(a[3]);
+            print(indexOf(a, 40i32));
+            """;
+
+        Assert.Equal("20\n30\n30\n3\n5\ntrue\n40\n3\n", Run(source));
+    }
+
+    [Fact]
+    public void Vm_ArrayContainsUsesScalarEquality()
+    {
+        const string source = """
+            var zero: f32 = 0.0f32;
+            var nan: f32 = zero / zero;
+            var values: f32[] = [nan, 1.0f32];
+            print(contains(values, nan));
+            print(indexOf(values, nan));
+            var negZero: f32 = -0.0f32;
+            var zeros: f32[] = [negZero];
+            print(contains(zeros, 0.0f32));
+            """;
+
+        Assert.Equal("false\n-1\ntrue\n", Run(source));
+    }
+
+    [Fact]
+    public void Vm_ReportsArrayRuntimeErrors()
+    {
+        Assert.Contains(
+            "超出范围",
+            RunError(
+                "var a: i32[] = [1i32]; print(a[1]);")
+                .ErrorMessage);
+        Assert.Contains(
+            "不能为负数",
+            RunError(
+                "var a: i32[] = [1i32]; print(a[-1]);")
+                .ErrorMessage);
+        Assert.Contains(
+            "超出范围",
+            RunError(
+                "var a: i32[] = [1i32]; a[1] = 2i32;")
+                .ErrorMessage);
+        Assert.Contains(
+            "空数组",
+            RunError(
+                "var a: i32[] = []; print(pop(a));")
+                .ErrorMessage);
+        Assert.Contains(
+            "超出范围",
+            RunError(
+                "var a: i32[] = []; print(remove(a, 0));")
+                .ErrorMessage);
+        Assert.Contains(
+            "超出范围",
+            RunError(
+                "var a: i32[] = [1i32]; insert(a, 2, 2i32);")
+                .ErrorMessage);
+        Assert.Contains(
+            "不能为负数",
+            RunError(
+                "var a: i32[] = [1i32; -1];")
+                .ErrorMessage);
+        Assert.Contains(
+            "最大数组长度",
+            RunError(
+                "var a: i32[] = [1i32; 1000001];")
+                .ErrorMessage);
+    }
+
     private static BytecodeModule Compile(
         string source,
         bool includeDebugInfo = false,

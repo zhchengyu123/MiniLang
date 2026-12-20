@@ -357,7 +357,9 @@ public sealed class BytecodeTests
             new[]
             {
                 new Instruction(OpCode.LoadLocal, 0),
-                new Instruction(OpCode.Convert, (int)TypeRef.F64),
+                new Instruction(
+                    OpCode.Convert,
+                    TypeRefInfo.GetScalarCode(TypeRef.F64)),
                 new Instruction(OpCode.Return)
             });
 
@@ -394,12 +396,164 @@ public sealed class BytecodeTests
             new[]
             {
                 Entry(
-                    new Instruction(OpCode.Convert, (int)TypeRef.Bool),
+                    new Instruction(
+                        OpCode.Convert,
+                        TypeRefInfo.GetScalarCode(TypeRef.Bool)),
                     new Instruction(OpCode.ReturnVoid))
             });
 
         Assert.Throws<BytecodeValidationException>(
             () => ModuleValidator.Validate(module));
+    }
+
+    [Fact]
+    public void BytecodeSerializer_RoundTripsStructuralArrayTypes()
+    {
+        TypeRef dynamicArray =
+            TypeRef.DynamicArrayOf(TypeRef.I32);
+        TypeRef nestedArray = TypeRef.DynamicArrayOf(
+            TypeRef.DynamicArrayOf(TypeRef.String));
+        TypeRef fixedArray =
+            TypeRef.FixedArrayOf(TypeRef.F64, 3);
+
+        var use = new FunctionInfo(
+            "use",
+            nestedArray,
+            new[]
+            {
+                dynamicArray,
+                TypeRef.FixedArrayOf(TypeRef.U8, 2)
+            },
+            new[] { "values", "bytes" },
+            new[]
+            {
+                fixedArray,
+                TypeRef.DynamicArrayOf(TypeRef.Char)
+            },
+            new[] { "scratch", "chars" },
+            new[] { new Instruction(OpCode.ReturnVoid) });
+
+        var module = new BytecodeModule(
+            50,
+            0,
+            Array.Empty<Value>(),
+            new[]
+            {
+                new GlobalInfo("values", dynamicArray)
+            },
+            new[]
+            {
+                Entry(new Instruction(OpCode.ReturnVoid)),
+                use
+            });
+
+        byte[] bytes = BytecodeSerializer.Serialize(module);
+        BytecodeModule loaded = BytecodeSerializer.Deserialize(bytes);
+
+        AssertModulesEqual(module, loaded);
+        Assert.Equal(bytes, BytecodeSerializer.Serialize(loaded));
+        Assert.Equal(
+            "string[][]",
+            TypeRefInfo.ToKeyword(
+                loaded.Functions[1].ReturnType));
+        Assert.Equal(
+            "[f64; 3]",
+            TypeRefInfo.ToKeyword(
+                loaded.Functions[1].LocalTypes[0]));
+    }
+
+    [Fact]
+    public void ModuleValidator_RejectsArrayConstants()
+    {
+        var array = new ArrayValue(
+            TypeRef.DynamicArrayOf(TypeRef.Int));
+        var module = new BytecodeModule(
+            50,
+            0,
+            new[] { Value.FromArray(array) },
+            Array.Empty<GlobalInfo>(),
+            new[]
+            {
+                Entry(new Instruction(OpCode.ReturnVoid))
+            });
+
+        Assert.Throws<BytecodeValidationException>(
+            () => ModuleValidator.Validate(module));
+    }
+
+    [Fact]
+    public void ModuleValidator_ValidatesArrayCreationOperands()
+    {
+        var valid = new BytecodeModule(
+            50,
+            0,
+            Array.Empty<Value>(),
+            Array.Empty<GlobalInfo>(),
+            new[]
+            {
+                Entry(
+                    new Instruction(
+                        OpCode.ArrayNew,
+                        TypeRefInfo.GetScalarCode(TypeRef.I32),
+                        0),
+                    new Instruction(
+                        OpCode.ArrayRepeat,
+                        TypeRefInfo.GetScalarCode(TypeRef.String)),
+                    new Instruction(OpCode.ReturnVoid))
+            });
+
+        ModuleValidator.Validate(valid);
+
+        var invalidElement = new BytecodeModule(
+            50,
+            0,
+            Array.Empty<Value>(),
+            Array.Empty<GlobalInfo>(),
+            new[]
+            {
+                Entry(
+                    new Instruction(
+                        OpCode.ArrayNew,
+                        TypeRefInfo.GetScalarCode(TypeRef.Void),
+                        0),
+                    new Instruction(OpCode.ReturnVoid))
+            });
+
+        Assert.Throws<BytecodeValidationException>(
+            () => ModuleValidator.Validate(invalidElement));
+
+        var invalidRepeat = new BytecodeModule(
+            50,
+            0,
+            Array.Empty<Value>(),
+            Array.Empty<GlobalInfo>(),
+            new[]
+            {
+                Entry(
+                    new Instruction(OpCode.ArrayRepeat, 18),
+                    new Instruction(OpCode.ReturnVoid))
+            });
+
+        Assert.Throws<BytecodeValidationException>(
+            () => ModuleValidator.Validate(invalidRepeat));
+
+        var negativeCount = new BytecodeModule(
+            50,
+            0,
+            Array.Empty<Value>(),
+            Array.Empty<GlobalInfo>(),
+            new[]
+            {
+                Entry(
+                    new Instruction(
+                        OpCode.ArrayNew,
+                        TypeRefInfo.GetScalarCode(TypeRef.I32),
+                        -1),
+                    new Instruction(OpCode.ReturnVoid))
+            });
+
+        Assert.Throws<BytecodeValidationException>(
+            () => ModuleValidator.Validate(negativeCount));
     }
 
     private static FunctionInfo Entry(params Instruction[] instructions)

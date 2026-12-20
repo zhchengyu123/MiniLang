@@ -49,8 +49,8 @@ public sealed class CoreTypesTests
             ("char", TypeRef.Char)
         ];
 
-        Assert.Equal((int)TypeRef.I8, 5);
-        Assert.Equal((int)TypeRef.Char, 17);
+        Assert.Equal(TypeRefInfo.GetScalarCode(TypeRef.I8), 5);
+        Assert.Equal(TypeRefInfo.GetScalarCode(TypeRef.Char), 17);
 
         foreach ((string keyword, TypeRef type) in types)
         {
@@ -293,7 +293,7 @@ public sealed class CoreTypesTests
     [Fact]
     public void OpCodeInfo_MapsMnemonicsAndOperandCounts()
     {
-        Assert.Equal(30, OpCodeInfo.All.Count);
+        Assert.Equal(43, OpCodeInfo.All.Count);
         Assert.Equal((byte)0x00, (byte)OpCode.Push);
         Assert.Equal((byte)0x0E, (byte)OpCode.Pow);
         Assert.Equal((byte)0x16, (byte)OpCode.IntToReal);
@@ -301,6 +301,8 @@ public sealed class CoreTypesTests
         Assert.Equal((byte)0x1A, (byte)OpCode.CallBuiltin);
         Assert.Equal((byte)0x1C, (byte)OpCode.ReturnVoid);
         Assert.Equal((byte)0x1D, (byte)OpCode.Convert);
+        Assert.Equal((byte)0x1E, (byte)OpCode.ArrayNew);
+        Assert.Equal((byte)0x2A, (byte)OpCode.ArrayIndexOf);
 
         Assert.Equal(1, OpCodeInfo.OperandCount(OpCode.Push));
         Assert.Equal(0, OpCodeInfo.OperandCount(OpCode.Add));
@@ -310,6 +312,9 @@ public sealed class CoreTypesTests
         Assert.Equal("i2r", OpCodeInfo.GetMnemonic(OpCode.IntToReal));
         Assert.Equal("call_builtin", OpCodeInfo.GetMnemonic(OpCode.CallBuiltin));
         Assert.Equal("convert", OpCodeInfo.GetMnemonic(OpCode.Convert));
+        Assert.Equal("array_new", OpCodeInfo.GetMnemonic(OpCode.ArrayNew));
+        Assert.Equal(2, OpCodeInfo.OperandCount(OpCode.ArrayNew));
+        Assert.Equal(1, OpCodeInfo.OperandCount(OpCode.ArrayRepeat));
 
         Assert.True(OpCodeInfo.TryParseMnemonic("jump_if_false", out OpCode jump));
         Assert.Equal(OpCode.JumpIfFalse, jump);
@@ -317,6 +322,112 @@ public sealed class CoreTypesTests
         Assert.False(OpCodeInfo.TryParseMnemonic("unknown", out _));
         Assert.True(OpCodeInfo.IsDefined(OpCode.Return));
         Assert.False(OpCodeInfo.IsDefined((OpCode)0xFF));
+        Assert.Equal(
+            "array_new i32, 2",
+            new Instruction(
+                OpCode.ArrayNew,
+                TypeRefInfo.GetScalarCode(TypeRef.I32),
+                2).ToString());
+        Assert.Equal(
+            "array_repeat f64",
+            new Instruction(
+                OpCode.ArrayRepeat,
+                TypeRefInfo.GetScalarCode(TypeRef.F64)).ToString());
+    }
+
+    [Fact]
+    public void TypeRef_StructuralArraysAndKeywordFormatting()
+    {
+        TypeRef dynamicArray =
+            TypeRef.DynamicArrayOf(TypeRef.I32);
+
+        Assert.Equal(TypeKind.Array, dynamicArray.Kind);
+        Assert.True(dynamicArray.IsArray);
+        Assert.True(dynamicArray.IsDynamicArray);
+        Assert.False(dynamicArray.IsFixedArray);
+        Assert.Equal(TypeRef.I32, dynamicArray.ElementType);
+        Assert.Null(dynamicArray.FixedLength);
+        Assert.True(TypeRefInfo.IsValid(dynamicArray));
+        Assert.True(TypeRefInfo.IsValueType(dynamicArray));
+        Assert.False(TypeRefInfo.IsNumeric(dynamicArray));
+        Assert.False(TypeRefInfo.IsCastTarget(dynamicArray));
+        Assert.False(
+            TypeRefInfo.CanExplicitConvert(
+                dynamicArray,
+                dynamicArray));
+        Assert.Equal("i32[]", TypeRefInfo.ToKeyword(dynamicArray));
+        Assert.Equal(
+            dynamicArray,
+            TypeRef.DynamicArrayOf(TypeRef.I32));
+
+        TypeRef fixedArray =
+            TypeRef.FixedArrayOf(TypeRef.F64, 4);
+
+        Assert.True(fixedArray.IsFixedArray);
+        Assert.Equal(4, fixedArray.FixedLength);
+        Assert.Equal("[f64; 4]", TypeRefInfo.ToKeyword(fixedArray));
+
+        TypeRef nested =
+            TypeRef.DynamicArrayOf(dynamicArray);
+
+        Assert.Equal("i32[][]", TypeRefInfo.ToKeyword(nested));
+        Assert.True(TypeRefInfo.IsValid(nested));
+
+        Assert.Throws<ArgumentException>(
+            () => TypeRef.DynamicArrayOf(TypeRef.Void));
+        Assert.Throws<ArgumentOutOfRangeException>(
+            () => TypeRef.FixedArrayOf(TypeRef.Int, -1));
+        Assert.Throws<ArgumentException>(
+            () => TypeRefInfo.GetScalarCode(dynamicArray));
+        Assert.False(TypeRefInfo.TryGetScalarType(18, out _));
+    }
+
+    [Fact]
+    public void Value_ArrayReferenceSemanticsAndTypeChecks()
+    {
+        TypeRef arrayType =
+            TypeRef.DynamicArrayOf(TypeRef.I32);
+        var array = new ArrayValue(arrayType);
+        array.Add(Value.FromFixedInteger(TypeRef.I32, 1));
+
+        Value first = Value.FromArray(array);
+        Value sameReference = Value.FromArray(array);
+        Value other = Value.FromArray(new ArrayValue(arrayType));
+
+        Assert.Equal(arrayType, first.Type);
+        Assert.True(first.IsArray);
+        Assert.Same(array, first.AsArray());
+        Assert.Equal(first, sameReference);
+        Assert.NotEqual(first, other);
+        Assert.Throws<InvalidOperationException>(
+            () => array.Add(Value.FromInt(2)));
+        Assert.Throws<InvalidOperationException>(
+            () => first.AsInt());
+        Assert.Throws<ArgumentException>(
+            () => new ArrayValue(TypeRef.Int));
+
+        array.Set(0, Value.FromFixedInteger(TypeRef.I32, 2));
+        Assert.Equal(
+            new BigInteger(2),
+            array[0].AsInteger());
+
+        TypeRef fixedType =
+            TypeRef.FixedArrayOf(TypeRef.Bool, 2);
+        var fixedArray = new ArrayValue(fixedType);
+
+        Assert.Equal(2, fixedArray.Count);
+        Assert.False(fixedArray[0].AsBool());
+        Assert.Throws<InvalidOperationException>(
+            () => fixedArray.Add(Value.FromBool(true)));
+        Assert.Throws<InvalidOperationException>(
+            () => fixedArray.Clear());
+
+        fixedArray.Set(0, Value.FromBool(true));
+        Assert.True(fixedArray[0].AsBool());
+
+        var nested = new ArrayValue(
+            TypeRef.DynamicArrayOf(arrayType));
+        Assert.Equal(0, nested.Count);
     }
 
     [Fact]

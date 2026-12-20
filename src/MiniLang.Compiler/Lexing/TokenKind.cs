@@ -43,6 +43,8 @@ internal enum TokenKind
     OrOr,
     LeftParen,
     RightParen,
+    LeftBracket,
+    RightBracket,
     LeftBrace,
     RightBrace,
     Comma,

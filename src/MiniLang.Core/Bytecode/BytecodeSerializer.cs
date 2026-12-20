@@ -20,6 +20,12 @@ public static class BytecodeSerializer
 
     private const ushort DebugFlag = 0x0001;
 
+    private const byte DynamicArrayTypeTag = 18;
+
+    private const byte FixedArrayTypeTag = 19;
+
+    private const int MaxTypeNestingDepth = 64;
+
     /// <summary>把模块序列化为 .mlbc 字节数组。</summary>
     public static byte[] Serialize(BytecodeModule module)
     {
@@ -47,7 +53,7 @@ public static class BytecodeSerializer
             foreach (GlobalInfo global in module.Globals)
             {
                 WriteString(writer, global.Name);
-                writer.Write((byte)global.Type);
+                WriteType(writer, global.Type);
             }
 
             foreach (FunctionInfo function in module.Functions)
@@ -111,7 +117,7 @@ public static class BytecodeSerializer
         for (int index = 0; index < globalCount; index++)
         {
             string name = reader.ReadString();
-            TypeRef type = (TypeRef)reader.ReadU8();
+            TypeRef type = ReadType(ref reader);
             globals.Add(new GlobalInfo(name, type));
         }
 
@@ -143,56 +149,102 @@ public static class BytecodeSerializer
 
     private static void WriteConstant(BinaryWriter writer, Value value)
     {
-        if (TypeRefInfo.IsFixedInteger(value.Type))
+        if (value.Type.IsArray)
         {
-            writer.Write((byte)value.Type);
+            throw new BytecodeFormatException(
+                "数组不能作为模块常量。");
+        }
+
+        int tag = TypeRefInfo.GetScalarCode(value.Type);
+
+        if (TypeRefInfo.IsInteger(value.Type))
+        {
+            writer.Write((byte)tag);
             WriteInteger(writer, value.AsInteger());
             return;
         }
 
-        if (value.Type == TypeRef.Char)
+        if (value.Type.Kind == TypeKind.Char)
         {
-            writer.Write((byte)TypeRef.Char);
+            writer.Write((byte)tag);
             WriteInteger(writer, new BigInteger(value.AsChar()));
             return;
         }
 
-        switch (value.Type)
+        switch (value.Type.Kind)
         {
-            case TypeRef.Int:
-                writer.Write((byte)TypeRef.Int);
-                WriteInteger(writer, value.AsInt());
-                break;
-
-            case TypeRef.Real:
-                writer.Write((byte)TypeRef.Real);
+            case TypeKind.Real:
+                writer.Write((byte)tag);
                 WriteReal(writer, value.AsReal());
-                break;
+                return;
 
-            case TypeRef.Bool:
-                writer.Write((byte)TypeRef.Bool);
+            case TypeKind.Bool:
+                writer.Write((byte)tag);
                 writer.Write((byte)(value.AsBool() ? 1 : 0));
-                break;
+                return;
 
-            case TypeRef.String:
-                writer.Write((byte)TypeRef.String);
+            case TypeKind.String:
+                writer.Write((byte)tag);
                 WriteString(writer, value.AsString());
-                break;
+                return;
 
-            case TypeRef.F32:
-                writer.Write((byte)TypeRef.F32);
+            case TypeKind.F32:
+                writer.Write((byte)tag);
                 writer.Write(BitConverter.SingleToInt32Bits(
                     (float)value.AsFloating()));
-                break;
+                return;
 
-            case TypeRef.F64:
-                writer.Write((byte)TypeRef.F64);
+            case TypeKind.F64:
+                writer.Write((byte)tag);
                 writer.Write(BitConverter.DoubleToInt64Bits(
                     value.AsFloating()));
-                break;
+                return;
 
             default:
                 throw new BytecodeFormatException("模块包含非值的常量类型。");
+        }
+    }
+
+    private static void WriteType(
+        BinaryWriter writer,
+        TypeRef type,
+        int depth = 0)
+    {
+        ArgumentNullException.ThrowIfNull(type);
+
+        if (!TypeRefInfo.IsValid(type))
+        {
+            throw new BytecodeFormatException("模块包含无效的类型。");
+        }
+
+        if (!type.IsArray)
+        {
+            writer.Write((byte)TypeRefInfo.GetScalarCode(type));
+            return;
+        }
+
+        if (depth >= MaxTypeNestingDepth)
+        {
+            throw new BytecodeFormatException(
+                "数组类型嵌套层数超出限制。");
+        }
+
+        if (type.FixedLength is int length)
+        {
+            writer.Write(FixedArrayTypeTag);
+            WriteType(
+                writer,
+                TypeRefInfo.GetArrayElementType(type),
+                depth + 1);
+            WriteU32(writer, length);
+        }
+        else
+        {
+            writer.Write(DynamicArrayTypeTag);
+            WriteType(
+                writer,
+                TypeRefInfo.GetArrayElementType(type),
+                depth + 1);
         }
     }
 
@@ -234,13 +286,13 @@ public static class BytecodeSerializer
         FunctionInfo function)
     {
         WriteString(writer, function.Name);
-        writer.Write((byte)function.ReturnType);
+        WriteType(writer, function.ReturnType);
         WriteU32(writer, function.ParameterCount);
 
         for (int index = 0; index < function.ParameterCount; index++)
         {
             WriteString(writer, function.ParameterNames[index]);
-            writer.Write((byte)function.ParameterTypes[index]);
+            WriteType(writer, function.ParameterTypes[index]);
         }
 
         WriteU32(writer, function.LocalCount);
@@ -248,7 +300,7 @@ public static class BytecodeSerializer
         for (int index = 0; index < function.LocalCount; index++)
         {
             WriteString(writer, function.LocalNames[index]);
-            writer.Write((byte)function.LocalTypes[index]);
+            WriteType(writer, function.LocalTypes[index]);
         }
 
         WriteU32(writer, function.Instructions.Count);
@@ -368,7 +420,13 @@ public static class BytecodeSerializer
     {
         int tagPosition = reader.Position;
         int tag = reader.ReadU8();
-        TypeRef type = (TypeRef)tag;
+
+        if (!TypeRefInfo.TryGetScalarType(tag, out TypeRef type))
+        {
+            throw new BytecodeFormatException(
+                "未知的常量类型标签 " + tag + "。",
+                tagPosition);
+        }
 
         try
         {
@@ -379,7 +437,7 @@ public static class BytecodeSerializer
                     ReadInteger(ref reader));
             }
 
-            if (type == TypeRef.Char)
+            if (type.Kind == TypeKind.Char)
             {
                 BigInteger codePoint = ReadInteger(ref reader);
 
@@ -395,21 +453,21 @@ public static class BytecodeSerializer
                 return Value.FromChar((int)codePoint);
             }
 
-            switch (tag)
+            switch (type.Kind)
             {
-                case (int)TypeRef.Int:
+                case TypeKind.Int:
                     return Value.FromInt(ReadInteger(ref reader));
 
-                case (int)TypeRef.Real:
+                case TypeKind.Real:
                     return Value.FromReal(ReadReal(ref reader));
 
-                case (int)TypeRef.Bool:
+                case TypeKind.Bool:
                     return Value.FromBool(ReadBoolean(ref reader));
 
-                case (int)TypeRef.String:
+                case TypeKind.String:
                     return Value.FromString(reader.ReadString());
 
-                case (int)TypeRef.F32:
+                case TypeKind.F32:
                 {
                     uint bits = reader.ReadU32();
                     return Value.FromF32(
@@ -417,14 +475,14 @@ public static class BytecodeSerializer
                             unchecked((int)bits)));
                 }
 
-                case (int)TypeRef.F64:
+                case TypeKind.F64:
                     return Value.FromF64(
                         BitConverter.Int64BitsToDouble(
                             reader.ReadI64()));
 
                 default:
                     throw new BytecodeFormatException(
-                        "未知的常量类型标签 " + tag + "。",
+                        "无效的常量类型标签 " + tag + "。",
                         tagPosition);
             }
         }
@@ -434,6 +492,53 @@ public static class BytecodeSerializer
                 "常量值超出类型范围：" + exception.Message,
                 tagPosition);
         }
+    }
+
+    private static TypeRef ReadType(
+        ref ByteReader reader,
+        int depth = 0)
+    {
+        int tagPosition = reader.Position;
+        int tag = reader.ReadU8();
+
+        if (tag == DynamicArrayTypeTag ||
+            tag == FixedArrayTypeTag)
+        {
+            if (depth >= MaxTypeNestingDepth)
+            {
+                throw new BytecodeFormatException(
+                    "数组类型嵌套层数超出限制。",
+                    tagPosition);
+            }
+
+            TypeRef elementType = ReadType(ref reader, depth + 1);
+
+            try
+            {
+                if (tag == DynamicArrayTypeTag)
+                {
+                    return TypeRef.DynamicArrayOf(elementType);
+                }
+
+                int length = reader.ReadInt32("数组长度");
+                return TypeRef.FixedArrayOf(elementType, length);
+            }
+            catch (ArgumentException exception)
+            {
+                throw new BytecodeFormatException(
+                    "无效的数组类型：" + exception.Message,
+                    tagPosition);
+            }
+        }
+
+        if (!TypeRefInfo.TryGetScalarType(tag, out TypeRef scalar))
+        {
+            throw new BytecodeFormatException(
+                "未知的类型标签 " + tag + "。",
+                tagPosition);
+        }
+
+        return scalar;
     }
 
     private static BigInteger ReadInteger(ref ByteReader reader)
@@ -565,7 +670,7 @@ public static class BytecodeSerializer
     private static FunctionInfo ReadFunction(ref ByteReader reader)
     {
         string name = reader.ReadString();
-        TypeRef returnType = (TypeRef)reader.ReadU8();
+        TypeRef returnType = ReadType(ref reader);
 
         int parameterCount = reader.ReadCount("参数", 5);
         var parameterTypes = new TypeRef[parameterCount];
@@ -574,7 +679,7 @@ public static class BytecodeSerializer
         for (int index = 0; index < parameterCount; index++)
         {
             parameterNames[index] = reader.ReadString();
-            parameterTypes[index] = (TypeRef)reader.ReadU8();
+            parameterTypes[index] = ReadType(ref reader);
         }
 
         int localCount = reader.ReadCount("局部变量", 5);
@@ -584,7 +689,7 @@ public static class BytecodeSerializer
         for (int index = 0; index < localCount; index++)
         {
             localNames[index] = reader.ReadString();
-            localTypes[index] = (TypeRef)reader.ReadU8();
+            localTypes[index] = ReadType(ref reader);
         }
 
         int instructionCount = reader.ReadCount("指令", 1);

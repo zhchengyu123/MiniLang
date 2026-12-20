@@ -4,9 +4,9 @@
 
 | 文档 | 内容 |
 | --- | --- |
-| [language.md](language.md) | 源语言词法、语法、类型、函数、控制流、表达式、内置函数和运行时语义 |
-| [bytecode.md](bytecode.md) | `.mlbc` 版本 1 二进制格式、操作码、内置函数 ID 和调试段 |
-| [assembly.md](assembly.md) | `.mlasm` 文本格式、伪指令、标签、调试位置和规范输出 |
+| [language.md](language.md) | 源语言词法、语法、类型、数组、函数、控制流、表达式、内置函数和运行时语义 |
+| [bytecode.md](bytecode.md) | `.mlbc` 版本 1 二进制格式、结构类型编码、操作码、内置函数 ID 和调试段 |
+| [assembly.md](assembly.md) | `.mlasm` 文本格式、数组类型与指令、伪指令、标签、调试位置和规范输出 |
 | [cli.md](cli.md) | `minilang` 命令、选项、跟踪输出、退出码和文件编码 |
 
 相关入口：
@@ -15,5 +15,6 @@
 - [示例](../examples/README.md)：可执行的 `.ml` 与 `.mlasm` 示例；
 - [tests/MiniLang.Tests](../tests/MiniLang.Tests)：单元测试和端到端测试。
 
-当前实现的范围以本目录文档和测试为准。交互式 REPL 是后续可选扩展；
-单次 `eval` 命令已由命令行工具提供。
+当前实现的范围以本目录文档和测试为准。当前源语言开放一维可变长度数组
+`T[]`；固定长度数组、嵌套数组/二维数组是后续扩展。交互式 REPL 也是后续
+可选扩展；单次 `eval` 命令已由命令行工具提供。

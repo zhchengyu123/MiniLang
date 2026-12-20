@@ -11,6 +11,8 @@ namespace MiniLang.Core.Bytecode;
 /// - call：函数索引、实参数量；
 /// - call_builtin：内置函数 ID、实参数量；
 /// - convert：目标类型编码；
+/// - array_new：元素标量类型编码、元素数量；
+/// - array_repeat：元素标量类型编码；
 /// - 其余指令：没有操作数，两个字段必须为 0。
 /// </summary>
 public readonly record struct Instruction(
@@ -21,10 +23,35 @@ public readonly record struct Instruction(
     public override string ToString()
     {
         if (Code == OpCode.Convert &&
-            TypeRefInfo.IsCastTarget((TypeRef)Operand1))
+            TypeRefInfo.TryGetScalarType(
+                Operand1,
+                out TypeRef targetType) &&
+            TypeRefInfo.IsCastTarget(targetType))
         {
             return "convert " +
-                TypeRefInfo.ToKeyword((TypeRef)Operand1);
+                TypeRefInfo.ToKeyword(targetType);
+        }
+
+        if (Code == OpCode.ArrayNew &&
+            TypeRefInfo.TryGetScalarType(
+                Operand1,
+                out TypeRef newElementType) &&
+            TypeRefInfo.IsValueType(newElementType))
+        {
+            return "array_new " +
+                TypeRefInfo.ToKeyword(newElementType) +
+                ", " +
+                Operand2;
+        }
+
+        if (Code == OpCode.ArrayRepeat &&
+            TypeRefInfo.TryGetScalarType(
+                Operand1,
+                out TypeRef repeatElementType) &&
+            TypeRefInfo.IsValueType(repeatElementType))
+        {
+            return "array_repeat " +
+                TypeRefInfo.ToKeyword(repeatElementType);
         }
 
         if (!OpCodeInfo.TryGetDefinition(Code, out OpCodeDefinition definition))

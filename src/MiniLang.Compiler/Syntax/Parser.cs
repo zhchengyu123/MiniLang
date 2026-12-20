@@ -210,13 +210,8 @@ internal sealed class Parser
                 throw Error(Current, "else 没有匹配的 if。");
 
             default:
-                if (IsAssignmentStart())
-                {
-                    return ParseAssignmentStatement(
-                        consumeSemicolon: true);
-                }
-
-                return ParseExpressionStatement(consumeSemicolon: true);
+                return ParseExpressionOrAssignmentStatement(
+                    consumeSemicolon: true);
         }
     }
 
@@ -290,14 +285,9 @@ internal sealed class Parser
                 initializer = new VariableDeclarationStatement(
                     ParseVariableDeclarationSyntax(consumeSemicolon: false));
             }
-            else if (IsAssignmentStart())
-            {
-                initializer = ParseAssignmentStatement(
-                    consumeSemicolon: false);
-            }
             else
             {
-                initializer = ParseExpressionStatement(
+                initializer = ParseExpressionOrAssignmentStatement(
                     consumeSemicolon: false);
             }
         }
@@ -322,14 +312,9 @@ internal sealed class Parser
                     "for 的 update 部分不能声明变量。");
             }
 
-            if (IsAssignmentStart())
-            {
-                update = ParseAssignmentStatement(
-                    consumeSemicolon: false);
-            }
             else
             {
-                update = ParseExpressionStatement(
+                update = ParseExpressionOrAssignmentStatement(
                     consumeSemicolon: false);
             }
         }
@@ -377,35 +362,46 @@ internal sealed class Parser
         return ParseStatement();
     }
 
-    private AssignmentStatement ParseAssignmentStatement(
-        bool consumeSemicolon)
-    {
-        Token name = Expect(
-            TokenKind.Identifier,
-            "赋值左侧必须是变量名。");
-
-        Expect(TokenKind.Equal, "赋值需要 '='。");
-        Expression value = ParseExpression();
-
-        if (consumeSemicolon)
-        {
-            Expect(TokenKind.Semicolon, "赋值语句后需要 ';'。");
-        }
-
-        return new AssignmentStatement(
-            name.Location,
-            name.Text,
-            value);
-    }
-
-    private ExpressionStatement ParseExpressionStatement(
+    private Statement ParseExpressionOrAssignmentStatement(
         bool consumeSemicolon)
     {
         Expression expression = ParseExpression();
 
+        if (Match(TokenKind.Equal))
+        {
+            if (expression is not IdentifierExpression &&
+                expression is not IndexExpression)
+            {
+                throw new CompileException(
+                    expression.Location,
+                    "赋值左侧必须是变量名或数组下标。");
+            }
+
+            Expression value = ParseExpression();
+
+            if (consumeSemicolon)
+            {
+                Expect(
+                    TokenKind.Semicolon,
+                    "赋值语句后需要 ';'。");
+            }
+
+            return expression is IdentifierExpression identifier
+                ? new AssignmentStatement(
+                    identifier.Location,
+                    identifier.Name,
+                    value)
+                : new IndexAssignmentStatement(
+                    expression.Location,
+                    (IndexExpression)expression,
+                    value);
+        }
+
         if (consumeSemicolon)
         {
-            Expect(TokenKind.Semicolon, "表达式语句后需要 ';'。");
+            Expect(
+                TokenKind.Semicolon,
+                "表达式语句后需要 ';'。");
         }
 
         return new ExpressionStatement(expression);
@@ -595,7 +591,7 @@ internal sealed class Parser
 
     private Expression ParsePower()
     {
-        Expression expression = ParsePrimary();
+        Expression expression = ParsePostfix();
 
         if (Check(TokenKind.StarStar))
         {
@@ -611,6 +607,27 @@ internal sealed class Parser
                 operatorToken.Location,
                 expression,
                 right);
+        }
+
+        return expression;
+    }
+
+    private Expression ParsePostfix()
+    {
+        Expression expression = ParsePrimary();
+
+        while (Check(TokenKind.LeftBracket))
+        {
+            Token openBracket = Advance();
+            Expression index = ParseExpression();
+            Expect(
+                TokenKind.RightBracket,
+                "数组下标后需要 ']'。");
+
+            expression = new IndexExpression(
+                openBracket.Location,
+                expression,
+                index);
         }
 
         return expression;
@@ -672,6 +689,9 @@ internal sealed class Parser
             case TokenKind.TypeKeyword:
                 return ParseConversion();
 
+            case TokenKind.LeftBracket:
+                return ParseArrayLiteral();
+
             case TokenKind.Identifier:
                 return ParseIdentifierOrCall();
 
@@ -688,6 +708,49 @@ internal sealed class Parser
             default:
                 throw Error(Current, "此处需要表达式。");
         }
+    }
+
+    private Expression ParseArrayLiteral()
+    {
+        Token openBracket = Expect(
+            TokenKind.LeftBracket,
+            "数组字面量需要 '['。");
+
+        if (Match(TokenKind.RightBracket))
+        {
+            return new ArrayLiteralExpression(
+                openBracket.Location,
+                Array.Empty<Expression>());
+        }
+
+        Expression first = ParseExpression();
+
+        if (Match(TokenKind.Semicolon))
+        {
+            Expression count = ParseExpression();
+            Expect(
+                TokenKind.RightBracket,
+                "重复数组字面量需要 ']'。");
+            return new ArrayRepeatExpression(
+                openBracket.Location,
+                first,
+                count);
+        }
+
+        var elements = new List<Expression> { first };
+
+        while (Match(TokenKind.Comma))
+        {
+            elements.Add(ParseExpression());
+        }
+
+        Expect(
+            TokenKind.RightBracket,
+            "数组字面量需要 ']'。");
+
+        return new ArrayLiteralExpression(
+            openBracket.Location,
+            elements);
     }
 
     private Expression ParseIdentifierOrCall()
@@ -759,13 +822,28 @@ internal sealed class Parser
         }
 
         Advance();
-        return new TypeSyntax(token.Location, type);
-    }
+        if (Match(TokenKind.LeftBracket))
+        {
+            Expect(
+                TokenKind.RightBracket,
+                "可变长度数组类型需要 '[]'。");
 
-    private bool IsAssignmentStart()
-    {
-        return Check(TokenKind.Identifier) &&
-               Peek(1).Kind == TokenKind.Equal;
+            if (type.Kind == TypeKind.Void)
+            {
+                throw Error(token, "数组元素类型不能是 void。");
+            }
+
+            type = TypeRef.DynamicArrayOf(type);
+
+            if (Check(TokenKind.LeftBracket))
+            {
+                throw Error(
+                    Current,
+                    "暂不支持嵌套数组类型。");
+            }
+        }
+
+        return new TypeSyntax(token.Location, type);
     }
 
     private bool Check(TokenKind kind)

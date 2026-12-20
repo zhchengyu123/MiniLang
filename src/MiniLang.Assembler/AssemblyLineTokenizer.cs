@@ -54,6 +54,26 @@ internal static class AssemblyLineTokenizer
                 continue;
             }
 
+            if (current == '[')
+            {
+                tokens.Add(new AssemblyToken(
+                    AssemblyTokenKind.LeftBracket,
+                    "[",
+                    column));
+                position++;
+                continue;
+            }
+
+            if (current == ']')
+            {
+                tokens.Add(new AssemblyToken(
+                    AssemblyTokenKind.RightBracket,
+                    "]",
+                    column));
+                position++;
+                continue;
+            }
+
             if (current == ',')
             {
                 tokens.Add(new AssemblyToken(
