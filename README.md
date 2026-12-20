@@ -86,8 +86,6 @@ docs/
   规范文档
 examples/
   可执行示例
-.workflow/
-  ci.yml                   Gitee Go CI 流水线
 ```
 
 依赖方向：
@@ -120,14 +118,6 @@ minilang help
 程序输出写入标准输出，跟踪和诊断写入标准错误。`disasm` 未指定 `-o` 时
 写到标准输出。退出码：`0` 成功，`1` 语言/汇编/字节码/运行时错误，`2`
 用法或文件 I/O 错误。详细说明见 [docs/cli.md](docs/cli.md)。
-
-## 持续集成
-
-仓库包含 Gitee Go 流水线配置 [.workflow/ci.yml](.workflow/ci.yml)。
-推送到 `master` 时，流水线会在 Linux 云端环境安装或使用 .NET 10 SDK，
-执行 Release 构建和完整测试。
-
-首次使用需要在 Gitee 仓库的“服务 → Gitee Go”中启用或确认该流水线。
 
 ## 文档
 
