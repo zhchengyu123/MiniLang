@@ -1,3 +1,4 @@
+using System.Text;
 using MiniLang.Core;
 
 namespace MiniLang.Vm;
@@ -7,17 +8,42 @@ namespace MiniLang.Vm;
 /// </summary>
 public sealed class VmRuntimeException : Exception
 {
+    private const int MaxDisplayedCallFrames = 16;
+
     public VmRuntimeException(
         string message,
         SourceLocation? location,
         string? functionName,
         int? instructionIndex)
-        : base(FormatMessage(message, location, functionName, instructionIndex))
+        : this(
+            message,
+            location,
+            functionName,
+            instructionIndex,
+            Array.Empty<VmStackFrame>())
     {
+    }
+
+    public VmRuntimeException(
+        string message,
+        SourceLocation? location,
+        string? functionName,
+        int? instructionIndex,
+        IReadOnlyList<VmStackFrame> callStack)
+        : base(FormatMessage(
+            message,
+            location,
+            functionName,
+            instructionIndex,
+            callStack))
+    {
+        ArgumentNullException.ThrowIfNull(callStack);
+
         ErrorMessage = message;
         Location = location;
         FunctionName = functionName;
         InstructionIndex = instructionIndex;
+        CallStack = Array.AsReadOnly(callStack.ToArray());
     }
 
     /// <summary>不含位置前缀的错误消息。</summary>
@@ -32,23 +58,71 @@ public sealed class VmRuntimeException : Exception
     /// <summary>当前函数内的指令索引。</summary>
     public int? InstructionIndex { get; }
 
+    /// <summary>活动调用帧，最近的调用在最前面。</summary>
+    public IReadOnlyList<VmStackFrame> CallStack { get; }
+
     private static string FormatMessage(
         string message,
         SourceLocation? location,
         string? functionName,
-        int? instructionIndex)
+        int? instructionIndex,
+        IReadOnlyList<VmStackFrame>? callStack)
     {
+        string header;
+
         if (location is SourceLocation sourceLocation)
         {
-            return sourceLocation + ": runtime error: " + message;
+            header = sourceLocation + ": runtime error: " + message;
         }
-
-        if (functionName is not null && instructionIndex is int index)
+        else if (functionName is not null && instructionIndex is int index)
         {
-            return functionName + "[" + index +
+            header = functionName + "[" + index +
                 "]: runtime error: " + message;
         }
+        else
+        {
+            header = "runtime error: " + message;
+        }
 
-        return "runtime error: " + message;
+        if (callStack is null || callStack.Count <= 1)
+        {
+            return header;
+        }
+
+        var builder = new StringBuilder(header);
+        builder.Append('\n')
+            .Append("调用栈（最近的在前）:");
+
+        int displayedCount = Math.Min(
+            callStack.Count,
+            MaxDisplayedCallFrames);
+
+        for (int index = 0; index < displayedCount; index++)
+        {
+            VmStackFrame frame = callStack[index];
+            builder.Append('\n')
+                .Append("  at ")
+                .Append(frame.FunctionName)
+                .Append('[')
+                .Append(frame.InstructionIndex)
+                .Append(']');
+
+            if (frame.Location is SourceLocation frameLocation)
+            {
+                builder.Append(" (")
+                    .Append(frameLocation)
+                    .Append(')');
+            }
+        }
+
+        if (callStack.Count > displayedCount)
+        {
+            builder.Append('\n')
+                .Append("  ... 省略 ")
+                .Append(callStack.Count - displayedCount)
+                .Append(" 个调用帧");
+        }
+
+        return builder.ToString();
     }
 }

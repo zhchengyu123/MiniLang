@@ -17,7 +17,8 @@ namespace MiniLang.Vm;
 /// - 全局变量和局部变量都有运行时初始化标记；
 /// - 每次运算、调用和返回都做运行时类型/栈检查；
 /// - 整数和实数运算使用 MiniLang.Numerics 的任意精度类型；
-/// - 可选输出逐指令执行跟踪和最大执行步数限制。
+/// - 可选输出逐指令执行跟踪和最大执行步数限制；
+/// - 运行时错误附带活动调用栈。
 /// </summary>
 public sealed class VirtualMachine
 {
@@ -964,14 +965,13 @@ public sealed class VirtualMachine
                 TypeName(function.ReturnType) + "。");
         }
 
-        _frames.RemoveAt(_frames.Count - 1);
-
-        if (_frames.Count == 0)
+        if (_frames.Count == 1)
         {
             throw RuntimeError("入口函数必须返回 void。");
         }
 
         Push(result);
+        _frames.RemoveAt(_frames.Count - 1);
     }
 
     private void Push(Value value)
@@ -1084,12 +1084,50 @@ public sealed class VirtualMachine
         SourceLocation? location = TryGetSourceLocation(
             _currentFunctionId,
             _currentInstructionIndex);
+        IReadOnlyList<VmStackFrame> callStack = CaptureCallStack();
 
         return new VmRuntimeException(
             message,
             location,
             functionName,
-            instructionIndex);
+            instructionIndex,
+            callStack);
+    }
+
+    private IReadOnlyList<VmStackFrame> CaptureCallStack()
+    {
+        if (_frames.Count == 0)
+        {
+            return Array.Empty<VmStackFrame>();
+        }
+
+        var callStack = new VmStackFrame[_frames.Count];
+
+        for (int index = _frames.Count - 1; index >= 0; index--)
+        {
+            CallFrame frame = _frames[index];
+            int instructionIndex =
+                index == _frames.Count - 1 &&
+                _currentInstructionIndex >= 0
+                    ? _currentInstructionIndex
+                    : frame.InstructionIndex - 1;
+
+            if (instructionIndex < 0)
+            {
+                instructionIndex = 0;
+            }
+
+            SourceLocation? location = TryGetSourceLocation(
+                frame.FunctionId,
+                instructionIndex);
+
+            callStack[_frames.Count - 1 - index] = new VmStackFrame(
+                frame.Function.Name,
+                instructionIndex,
+                location);
+        }
+
+        return Array.AsReadOnly(callStack);
     }
 
     private SourceLocation? TryGetSourceLocation(

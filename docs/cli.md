@@ -30,6 +30,7 @@ minilang run <script.ml> [--trace] [--precision N] [--max-steps N] [--max-depth 
 minilang check <script.ml> [--precision N]
 minilang compile <script.ml> -o <out.mlbc> [--precision N]
 minilang exec <out.mlbc> [--trace] [--max-steps N] [--max-depth N] [--max-stack N]
+minilang eval <source> [--trace] [--precision N] [--max-steps N] [--max-depth N] [--max-stack N]
 minilang asm <file.mlasm> -o <out.mlbc>
 minilang disasm <file.mlbc> [-o <out.mlasm>]
 minilang help
@@ -40,7 +41,7 @@ minilang help
 `--precision`、`--max-steps`、`--max-depth` 和 `--max-stack` 的 N 必须是
 正整数。
 
-`run` 和 `exec` 的默认运行限额是：最多 10000000 条指令、最多 4096 个
+`run`、`exec` 和 `eval` 的默认运行限额是：最多 10000000 条指令、最多 4096 个
 调用帧（含入口函数）、最多 100000 个操作数栈值。限额通过 VM 的
 `VmOptions` 生效，超过时报告运行时错误。
 
@@ -97,7 +98,21 @@ minilang exec while_true.mlbc --max-steps 10000
 minilang exec fib.mlbc --max-depth 512 --max-stack 4096
 ```
 
-### 2.5 `asm`
+### 2.5 `eval`
+
+直接编译并执行命令行参数中的完整源代码。每次调用都是独立程序，不保存
+全局变量、函数或 REPL 状态。`--precision`、`--trace`、`--max-steps`、
+`--max-depth` 和 `--max-stack` 的含义与 `run` 相同。
+
+编译错误和运行时错误的文件位置使用 `<eval>:line:column`。
+
+```powershell
+minilang eval "print(1 + 2);"
+minilang eval "fn square(x: int) -> int { return x * x; } print(square(5));"
+minilang eval "print(1.0 / 3.0);" --precision 10
+```
+
+### 2.6 `asm`
 
 把 `.mlasm` 汇编为 `.mlbc`。模块精度来自 `.mlasm` 的 `.precision`
 （省略时为 50），`asm` 不接受 `--precision`。
@@ -109,7 +124,7 @@ minilang asm examples/countdown.mlasm -o countdown.mlbc
 成功时静默。汇编错误按
 `path:line:column: error: message` 输出。
 
-### 2.6 `disasm`
+### 2.7 `disasm`
 
 读取 `.mlbc`，输出规范 `.mlasm` 文本。未指定 `-o` 时写到标准输出；
 指定 `-o` 时写文件，成功时标准输出为空。
@@ -123,7 +138,7 @@ minilang disasm fib.mlbc -o fib.mlasm
 [assembly.md](assembly.md)。`.mlbc` 读取失败时会报告格式/校验错误，
 格式错误在可确定时包含字节偏移。
 
-### 2.7 `help`
+### 2.8 `help`
 
 `help`、`--help` 和 `-h` 在作为第一个参数时输出帮助并返回 0。帮助文本
 写入标准输出。
@@ -150,6 +165,11 @@ examples/hello.ml:1:7: error: ...
 汇编错误的格式相同。运行时错误在模块带调试信息时给出源文件位置；没有
 调试信息时给出函数名和指令索引。要求值的选项缺少值、未知选项、参数值
 不是正整数、缺少输入文件或 `-o` 等都属于用法错误。
+
+运行时错误如果发生在函数调用中，消息还会附带调用栈（最近的调用在最前），
+每个栈帧包含函数名、指令索引以及可用时的源码位置。默认最多显示 16 个
+栈帧，更深的栈帧以“省略 N 个调用帧”提示；库调用者可通过
+`VmRuntimeException.CallStack` 读取完整的结构化栈帧列表。
 
 ## 4. 跟踪输出
 
@@ -184,5 +204,4 @@ minilang asm hello.mlasm -o hello-roundtrip.mlbc
 minilang exec hello-roundtrip.mlbc
 ```
 
-当前实现提供上述命令；`eval` 和交互式 REPL 不在本次范围内，属于后续
-可选扩展。
+当前实现提供上述命令；交互式 REPL 不在本次范围内，属于后续可选扩展。

@@ -15,5 +15,5 @@
 - [示例](../examples/README.md)：可执行的 `.ml` 与 `.mlasm` 示例；
 - [tests/MiniLang.Tests](../tests/MiniLang.Tests)：单元测试和端到端测试。
 
-当前实现的范围以本目录文档和测试为准。`eval` 与交互式 REPL 是后续可选
-扩展，不属于本次交付。
+当前实现的范围以本目录文档和测试为准。交互式 REPL 是后续可选扩展；
+单次 `eval` 命令已由命令行工具提供。

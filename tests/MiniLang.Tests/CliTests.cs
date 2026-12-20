@@ -131,6 +131,103 @@ public sealed class CliTests
     }
 
     [Fact]
+    public void Cli_Eval_CompilesAndRunsSourceText()
+    {
+        CliResult result = Invoke("eval", "print(1 + 2);");
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal("3\n", result.Output);
+        Assert.Equal(string.Empty, result.Error);
+    }
+
+    [Fact]
+    public void Cli_Eval_OptionsAreForwarded()
+    {
+        CliResult precision = Invoke(
+            "eval",
+            "print(1.0 / 3.0);",
+            "--precision",
+            "10");
+        Assert.Equal(0, precision.ExitCode);
+        Assert.Equal("0.3333333333\n", precision.Output);
+        Assert.Equal(string.Empty, precision.Error);
+
+        CliResult trace = Invoke(
+            "eval",
+            "print(1);",
+            "--trace");
+        Assert.Equal(0, trace.ExitCode);
+        Assert.Equal("1\n", trace.Output);
+        Assert.Contains("[step 1]", trace.Error);
+
+        CliResult limit = Invoke(
+            "eval",
+            "while (true) { }",
+            "--max-steps",
+            "50");
+        Assert.Equal(1, limit.ExitCode);
+        Assert.Equal(string.Empty, limit.Output);
+        Assert.Contains("最大执行步数", limit.Error);
+
+        CliResult depth = Invoke(
+            "eval",
+            """
+            fn recurse(n: int) -> int {
+                return recurse(n + 1);
+            }
+            print(recurse(0));
+            """,
+            "--max-depth",
+            "8");
+        Assert.Equal(1, depth.ExitCode);
+        Assert.Equal(string.Empty, depth.Output);
+        Assert.Contains("最大调用深度", depth.Error);
+
+        CliResult stack = Invoke(
+            "eval",
+            "print(1 + 2);",
+            "--max-stack",
+            "1");
+        Assert.Equal(1, stack.ExitCode);
+        Assert.Equal(string.Empty, stack.Output);
+        Assert.Contains("最大操作数栈", stack.Error);
+    }
+
+    [Fact]
+    public void Cli_Eval_CompileErrorUsesEvalLocation()
+    {
+        CliResult result = Invoke("eval", "print(1 + );");
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Equal(string.Empty, result.Output);
+        Assert.Contains("<eval>", result.Error);
+        Assert.Contains("error:", result.Error);
+    }
+
+    [Fact]
+    public void Cli_Eval_ReportsRuntimeCallStack()
+    {
+        const string source = """
+            fn inner(value: int) -> int {
+                return 10 / value;
+            }
+            fn outer(value: int) -> int {
+                return inner(value);
+            }
+            print(outer(0));
+            """;
+
+        CliResult result = Invoke("eval", source);
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Equal(string.Empty, result.Output);
+        Assert.Contains("调用栈", result.Error);
+        Assert.Contains("at inner[", result.Error);
+        Assert.Contains("at outer[", result.Error);
+        Assert.Contains("<eval>", result.Error);
+    }
+
+    [Fact]
     public void Cli_Check_ValidAndInvalidScripts()
     {
         using var temp = new TempDirectory();
@@ -441,6 +538,10 @@ public sealed class CliTests
             new[] { "run", sourcePath, "--precision" },
             new[] { "run", sourcePath, "--max-depth", "0" },
             new[] { "run", sourcePath, "--max-stack", "0" },
+            new[] { "eval" },
+            new[] { "eval", "print(1);", "print(2);" },
+            new[] { "eval", "print(1);", "--precision", "0" },
+            new[] { "eval", "print(1);", "--unknown" },
             new[] { "compile", sourcePath },
             new[] { "check", sourcePath, "--trace" },
             new[] { "exec", "dummy.mlbc", "--precision", "10" },
@@ -527,6 +628,7 @@ public sealed class CliTests
         Assert.Contains("minilang check", result.Output);
         Assert.Contains("minilang compile", result.Output);
         Assert.Contains("minilang exec", result.Output);
+        Assert.Contains("minilang eval", result.Output);
         Assert.Contains("minilang asm", result.Output);
         Assert.Contains("minilang disasm", result.Output);
         Assert.Contains("--max-depth", result.Output);

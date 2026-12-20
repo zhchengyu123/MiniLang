@@ -358,6 +358,71 @@ public sealed class VmTests
     }
 
     [Fact]
+    public void Vm_RuntimeErrorIncludesCallStack()
+    {
+        const string source = """
+            fn inner(value: int) -> int {
+                return 10 / value;
+            }
+            fn outer(value: int) -> int {
+                return inner(value);
+            }
+            print(outer(0));
+            """;
+
+        BytecodeModule module = Compile(
+            source,
+            includeDebugInfo: true);
+        var vm = new VirtualMachine(
+            module,
+            new VmOptions { Output = TextWriter.Null });
+        VmRuntimeException error = Assert.Throws<VmRuntimeException>(
+            () => vm.Execute());
+
+        Assert.Equal("inner", error.FunctionName);
+        Assert.Equal(3, error.CallStack.Count);
+        Assert.Equal("inner", error.CallStack[0].FunctionName);
+        Assert.Equal("outer", error.CallStack[1].FunctionName);
+        Assert.Equal("$script", error.CallStack[2].FunctionName);
+        Assert.All(
+            error.CallStack,
+            frame => Assert.NotNull(frame.Location));
+        Assert.Equal(2, error.CallStack[0].Location!.Value.Line);
+        Assert.Equal(5, error.CallStack[1].Location!.Value.Line);
+        Assert.Equal(7, error.CallStack[2].Location!.Value.Line);
+        Assert.Contains("调用栈", error.Message);
+        Assert.Contains("at inner[", error.Message);
+        Assert.Contains("at outer[", error.Message);
+        Assert.Contains("at $script[", error.Message);
+    }
+
+    [Fact]
+    public void Vm_RuntimeErrorTruncatesLongCallStack()
+    {
+        const string source = """
+            fn recurse(n: int) -> int {
+                return recurse(n + 1);
+            }
+            print(recurse(0));
+            """;
+        BytecodeModule module = Compile(source);
+        var vm = new VirtualMachine(
+            module,
+            new VmOptions
+            {
+                Output = TextWriter.Null,
+                MaxCallDepth = 20
+            });
+
+        VmRuntimeException error = Assert.Throws<VmRuntimeException>(
+            () => vm.Execute());
+
+        Assert.Equal(20, error.CallStack.Count);
+        Assert.Contains("调用栈", error.Message);
+        Assert.Contains("省略 4 个调用帧", error.Message);
+    }
+
+    [Fact]
     public void Vm_MaxStepsStopsInfiniteLoop()
     {
         BytecodeModule module = Compile("while (true) { }");

@@ -53,6 +53,7 @@ internal static class CliApplication
             return command switch
             {
                 "run" => RunCommand(args, output, error),
+                "eval" => EvalCommand(args, output, error),
                 "check" => CheckCommand(args),
                 "compile" => CompileCommand(args),
                 "exec" => ExecCommand(args, output, error),
@@ -182,9 +183,100 @@ internal static class CliApplication
         }
 
         string source = ReadSourceFile(scriptPath);
-        BytecodeModule module = CompileSourceFile(
+        BytecodeModule module = CompileSource(
             source,
             scriptPath,
+            precision);
+
+        var vm = new VirtualMachine(
+            module,
+            new VmOptions
+            {
+                Output = output,
+                Trace = trace,
+                TraceWriter = error,
+                MaxSteps = maxSteps,
+                MaxCallDepth = maxCallDepth,
+                MaxOperandStack = maxOperandStack
+            });
+
+        vm.Execute();
+        return 0;
+    }
+
+    private static int EvalCommand(
+        string[] args,
+        TextWriter output,
+        TextWriter error)
+    {
+        string? source = null;
+        bool trace = false;
+        int precision = DefaultPrecision;
+        long maxSteps = VmOptions.DefaultMaxSteps;
+        int maxCallDepth = VmOptions.DefaultMaxCallDepth;
+        int maxOperandStack = VmOptions.DefaultMaxOperandStack;
+
+        for (int index = 1; index < args.Length; index++)
+        {
+            string argument = args[index];
+
+            switch (argument)
+            {
+                case "--trace":
+                    trace = true;
+                    break;
+
+                case "--precision":
+                    precision = ParsePositiveInt(
+                        NextValue(args, ref index, argument),
+                        argument);
+                    break;
+
+                case "--max-steps":
+                    maxSteps = ParsePositiveLong(
+                        NextValue(args, ref index, argument),
+                        argument);
+                    break;
+
+                case "--max-depth":
+                    maxCallDepth = ParsePositiveInt(
+                        NextValue(args, ref index, argument),
+                        argument);
+                    break;
+
+                case "--max-stack":
+                    maxOperandStack = ParsePositiveInt(
+                        NextValue(args, ref index, argument),
+                        argument);
+                    break;
+
+                default:
+                    if (IsOption(argument))
+                    {
+                        throw new CliUsageException(
+                            "eval 命令不支持选项 '" + argument + "'。");
+                    }
+
+                    if (source is not null)
+                    {
+                        throw new CliUsageException(
+                            "eval 命令只能指定一个源代码参数。");
+                    }
+
+                    source = argument;
+                    break;
+            }
+        }
+
+        if (string.IsNullOrEmpty(source))
+        {
+            throw new CliUsageException(
+                "eval 命令需要一个源代码参数。");
+        }
+
+        BytecodeModule module = CompileSource(
+            source,
+            "<eval>",
             precision);
 
         var vm = new VirtualMachine(
@@ -245,7 +337,7 @@ internal static class CliApplication
         }
 
         string source = ReadSourceFile(scriptPath);
-        CompileSourceFile(source, scriptPath, precision);
+        CompileSource(source, scriptPath, precision);
         return 0;
     }
 
@@ -305,7 +397,7 @@ internal static class CliApplication
         }
 
         string source = ReadSourceFile(scriptPath);
-        BytecodeModule module = CompileSourceFile(
+        BytecodeModule module = CompileSource(
             source,
             scriptPath,
             precision);
@@ -556,7 +648,7 @@ internal static class CliApplication
         }
     }
 
-    private static BytecodeModule CompileSourceFile(
+    private static BytecodeModule CompileSource(
         string source,
         string path,
         int precision)
@@ -731,6 +823,8 @@ internal static class CliApplication
         writer.WriteLine(
             "  minilang exec <out.mlbc> [--trace] [--max-steps N] [--max-depth N] [--max-stack N]");
         writer.WriteLine(
+            "  minilang eval <source> [--trace] [--precision N] [--max-steps N] [--max-depth N] [--max-stack N]");
+        writer.WriteLine(
             "  minilang asm <file.mlasm> -o <out.mlbc>");
         writer.WriteLine(
             "  minilang disasm <file.mlbc> [-o <out.mlasm>]");
@@ -738,7 +832,7 @@ internal static class CliApplication
         writer.WriteLine();
         writer.WriteLine("选项:");
         writer.WriteLine(
-            "  --precision N   编译 .ml 时使用 N 位有效十进制数字（默认 50）");
+            "  --precision N   编译源代码时使用 N 位有效十进制数字（默认 50）");
         writer.WriteLine(
             "  --trace         将逐指令执行跟踪写入标准错误");
         writer.WriteLine(
@@ -752,6 +846,9 @@ internal static class CliApplication
         writer.WriteLine();
         writer.WriteLine(
             "disasm 未指定 -o 时，将规范 .mlasm 文本写入标准输出。");
+        writer.WriteLine();
+        writer.WriteLine(
+            "eval 直接执行命令行参数中的完整源代码；每次调用都是独立程序，不保留状态。");
         writer.WriteLine();
         writer.WriteLine(
             "退出码: 0 成功，1 编译/汇编/字节码/运行时错误，2 用法或文件 I/O 错误。");

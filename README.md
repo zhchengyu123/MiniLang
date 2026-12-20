@@ -32,13 +32,13 @@ minilang 命令行工具。
   类型推导、全局/局部作用域、控制流、短路逻辑、内置函数和调试信息。
 - **MiniLang.Vm**：执行字节码，支持显式调用帧、运行时类型/栈检查、
   全局/局部初始化检查、逐指令跟踪，以及最大执行步数、调用帧数和
-  操作数栈大小限制。
+  操作数栈大小限制；运行时错误会附带调用栈。
 - **MiniLang.Core**：共享类型、值、字节码模块、常量池、模块校验、
   `.mlbc` 序列化和内置函数目录。
 - **MiniLang.Assembler / Disassembler**：`.mlasm` 两遍汇编和规范文本
   反汇编；支持标签、调试位置、符号解析以及 `.mlbc` 往返。
-- **MiniLang.Cli**：`run`、`check`、`compile`、`exec`、`asm`、`disasm`、
-  `help`。
+- **MiniLang.Cli**：`run`、`check`、`compile`、`exec`、`eval`、`asm`、
+  `disasm`、`help`。
 
 ## 快速开始
 
@@ -57,6 +57,7 @@ dotnet run --project src/MiniLang.Cli -- run examples/fib.ml
 dotnet run --project src/MiniLang.Cli -- compile examples/numbers.ml -o numbers.mlbc
 dotnet run --project src/MiniLang.Cli -- exec numbers.mlbc
 dotnet run --project src/MiniLang.Cli -- disasm numbers.mlbc
+dotnet run --project src/MiniLang.Cli -- eval "print(1 + 2);"
 ```
 
 也可以直接执行构建输出（Windows 下为
@@ -124,6 +125,7 @@ minilang run <script.ml> [--trace] [--precision N] [--max-steps N] [--max-depth 
 minilang check <script.ml> [--precision N]
 minilang compile <script.ml> -o <out.mlbc> [--precision N]
 minilang exec <out.mlbc> [--trace] [--max-steps N] [--max-depth N] [--max-stack N]
+minilang eval <source> [--trace] [--precision N] [--max-steps N] [--max-depth N] [--max-stack N]
 minilang asm <file.mlasm> -o <out.mlbc>
 minilang disasm <file.mlbc> [-o <out.mlasm>]
 minilang help
@@ -163,4 +165,5 @@ minilang help
 - [x] 阶段 7：测试、示例、文档与清理。
 
 当前已定稿范围不包含数组、结构体、类、闭包、模块/导入系统、异常处理、
-泛型、用户定义运算符，以及 `eval`/交互式 REPL；后两者属于后续可选扩展。
+泛型、用户定义运算符和交互式 REPL。`eval` 目前是一次性命令行入口，
+不保留会话状态。
