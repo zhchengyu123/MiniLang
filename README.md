@@ -190,6 +190,7 @@ minilang help
 - [docs/bytecode.md](docs/bytecode.md)：`.mlbc` 格式、操作码和内置函数 ID；
 - [docs/assembly.md](docs/assembly.md)：`.mlasm` 格式与规范输出；
 - [docs/cli.md](docs/cli.md)：命令行、跟踪和退出码；
+- [docs/architecture.md](docs/architecture.md)：编译器、虚拟机和测试代码结构；
 - [examples/README.md](examples/README.md)：示例清单与预期输出。
 
 ## 测试

@@ -5,6 +5,7 @@ using MiniLang.Core.Builtins;
 using MiniLang.Core.Bytecode;
 using MiniLang.Vm;
 using Xunit;
+using static MiniLang.Tests.TestCompiler;
 
 namespace MiniLang.Tests;
 
@@ -1674,52 +1675,6 @@ public sealed class VmTests
             """;
 
         Assert.Equal("13\n30\ntrue\n1\nfalse\n", Run(source));
-    }
-
-    private static BytecodeModule Compile(
-        string source,
-        bool includeDebugInfo = false,
-        int precision = 50)
-    {
-        return MiniLangCompiler.Compile(
-            source,
-            new CompileOptions
-            {
-                FilePath = "test.ml",
-                IncludeDebugInfo = includeDebugInfo,
-                Precision = precision
-            });
-    }
-
-    private static string Run(
-        string source,
-        int precision = 50)
-    {
-        BytecodeModule module = Compile(source, precision: precision);
-        var output = new StringWriter { NewLine = "\n" };
-        var vm = new VirtualMachine(
-            module,
-            new VmOptions
-            {
-                Output = output,
-                MaxSteps = DefaultMaxSteps
-            });
-        vm.Execute();
-        return output.ToString();
-    }
-
-    private static VmRuntimeException RunError(string source)
-    {
-        BytecodeModule module = Compile(source);
-        var vm = new VirtualMachine(
-            module,
-            new VmOptions
-            {
-                Output = TextWriter.Null,
-                MaxSteps = DefaultMaxSteps
-            });
-        return Assert.Throws<VmRuntimeException>(
-            () => vm.Execute());
     }
 
     private static BytecodeModule CreateModule(

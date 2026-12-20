@@ -1,5 +1,6 @@
 using System.Text;
 using MiniLang.Core;
+using static MiniLang.Compiler.Diagnostics.CompilerDiagnostics;
 
 namespace MiniLang.Compiler.Lexing;
 
@@ -711,10 +712,4 @@ internal sealed class Lexer
         return value - 'A' + 10;
     }
 
-    private static CompileException Error(
-        SourceLocation location,
-        string message)
-    {
-        return new CompileException(location, message);
-    }
 }

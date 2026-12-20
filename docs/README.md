@@ -8,6 +8,7 @@
 | [bytecode.md](bytecode.md) | `.mlbc` 版本 1 二进制格式、结构类型编码、操作码、内置函数 ID 和调试段 |
 | [assembly.md](assembly.md) | `.mlasm` 文本格式、数组类型与指令、伪指令、标签、调试位置和规范输出 |
 | [cli.md](cli.md) | `minilang` 命令、选项、跟踪输出、退出码和文件编码 |
+| [architecture.md](architecture.md) | 编译器、虚拟机、测试代码的职责划分与结构演进说明 |
 
 相关入口：
 

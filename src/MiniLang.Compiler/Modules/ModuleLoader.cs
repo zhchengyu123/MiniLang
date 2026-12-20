@@ -1,6 +1,7 @@
 using MiniLang.Core;
 using MiniLang.Compiler.Lexing;
 using MiniLang.Compiler.Syntax;
+using static MiniLang.Compiler.Diagnostics.CompilerDiagnostics;
 
 namespace MiniLang.Compiler;
 
@@ -311,10 +312,4 @@ internal sealed class ModuleLoader
                NotSupportedException;
     }
 
-    private static CompileException Error(
-        SourceLocation location,
-        string message)
-    {
-        return new CompileException(location, message);
-    }
 }

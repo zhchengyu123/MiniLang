@@ -4,6 +4,8 @@ using MiniLang.Core;
 using MiniLang.Core.Bytecode;
 using MiniLang.Vm;
 using Xunit;
+using static MiniLang.Tests.TestCompiler;
+using Workspace = MiniLang.Tests.TestWorkspace;
 
 namespace MiniLang.Tests;
 
@@ -365,27 +367,10 @@ public sealed class ModuleTests
         string mainPath,
         string mainSource)
     {
-        return MiniLangCompiler.Compile(
+        return TestCompiler.Compile(
             mainSource,
-            new CompileOptions
-            {
-                FilePath = mainPath,
-                IncludeDebugInfo = true
-            });
-    }
-
-    private static string Run(BytecodeModule module)
-    {
-        var output = new StringWriter { NewLine = "\n" };
-        var vm = new VirtualMachine(
-            module,
-            new VmOptions
-            {
-                Output = output,
-                MaxSteps = 200_000
-            });
-        vm.Execute();
-        return output.ToString();
+            filePath: mainPath,
+            includeDebugInfo: true);
     }
 
     private static void AssertModuleError(
@@ -413,43 +398,4 @@ public sealed class ModuleTests
         Assert.Contains(expectedMessage, exception.ErrorMessage);
     }
 
-    private sealed class Workspace : IDisposable
-    {
-        public Workspace()
-        {
-            Root = Path.Combine(
-                Path.GetTempPath(),
-                "MiniLangModuleTests_" +
-                Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(Root);
-        }
-
-        public string Root { get; }
-
-        public string Write(string relativePath, string content)
-        {
-            string path = Path.Combine(Root, relativePath);
-            string? directory = Path.GetDirectoryName(path);
-
-            if (!string.IsNullOrEmpty(directory))
-            {
-                Directory.CreateDirectory(directory);
-            }
-
-            File.WriteAllText(path, content);
-            return path;
-        }
-
-        public void Dispose()
-        {
-            try
-            {
-                Directory.Delete(Root, recursive: true);
-            }
-            catch
-            {
-                // 临时目录清理失败不影响测试结果。
-            }
-        }
-    }
 }

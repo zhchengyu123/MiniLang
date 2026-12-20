@@ -5,31 +5,12 @@ using MiniLang.Core.Builtins;
 using MiniLang.Core.Bytecode;
 using MiniLang.Numerics;
 using Xunit;
+using static MiniLang.Tests.TestCompiler;
 
 namespace MiniLang.Tests;
 
 public sealed class CompilerTests
 {
-    private static BytecodeModule Compile(
-        string source,
-        bool includeDebugInfo = false,
-        int precision = 50)
-    {
-        return MiniLangCompiler.Compile(
-            source,
-            new CompileOptions
-            {
-                FilePath = "test.ml",
-                IncludeDebugInfo = includeDebugInfo,
-                Precision = precision
-            });
-    }
-
-    private static CompileException CompileError(string source)
-    {
-        return Assert.Throws<CompileException>(() => Compile(source));
-    }
-
     private static FunctionInfo GetFunction(
         BytecodeModule module,
         string name)

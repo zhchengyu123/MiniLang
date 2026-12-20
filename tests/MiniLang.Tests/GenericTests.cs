@@ -4,6 +4,7 @@ using MiniLang.Core;
 using MiniLang.Core.Bytecode;
 using MiniLang.Vm;
 using Xunit;
+using static MiniLang.Tests.TestCompiler;
 
 namespace MiniLang.Tests;
 
@@ -313,28 +314,4 @@ public sealed class GenericTests
         }
     }
 
-    private static BytecodeModule Compile(string source)
-    {
-        return MiniLangCompiler.Compile(
-            source,
-            new CompileOptions
-            {
-                FilePath = "generics.ml",
-                IncludeDebugInfo = false
-            });
-    }
-
-    private static string Run(BytecodeModule module)
-    {
-        var output = new StringWriter { NewLine = "\n" };
-        var vm = new VirtualMachine(
-            module,
-            new VmOptions
-            {
-                Output = output,
-                MaxSteps = 200_000
-            });
-        vm.Execute();
-        return output.ToString();
-    }
 }

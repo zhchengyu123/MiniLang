@@ -1016,55 +1016,68 @@ internal sealed class CodeGenerator
 
     private void GenerateCallExpression(CallExpression expression)
     {
-        if (expression.ExceptionIntrinsic is ExceptionIntrinsic exceptionIntrinsic)
+        if (expression.Intrinsic is CompilerIntrinsic intrinsic)
         {
-            if (exceptionIntrinsic == ExceptionIntrinsic.Panic)
+            switch (intrinsic)
             {
-                GenerateExpression(expression.Arguments[0]);
-                _currentFunction!.Emit(
-                    OpCode.Panic,
-                    expression.Location);
-                return;
+                case CompilerIntrinsic.Panic:
+                    GenerateExpression(expression.Arguments[0]);
+                    _currentFunction!.Emit(
+                        OpCode.Panic,
+                        expression.Location);
+                    return;
+
+                case CompilerIntrinsic.Recover:
+                    _currentFunction!.Emit(
+                        OpCode.Recover,
+                        expression.Location);
+                    return;
+
+                case CompilerIntrinsic.ResultErr:
+                    GenerateExpression(expression.Arguments[0]);
+                    int resultTypeConstant =
+                        _constants.Add(Value.FromType(expression.Type));
+                    _currentFunction!.Emit(
+                        OpCode.ResultErr,
+                        expression.Location,
+                        resultTypeConstant);
+                    return;
+
+                case CompilerIntrinsic.ResultOk:
+                case CompilerIntrinsic.ResultIsOk:
+                case CompilerIntrinsic.ResultIsErr:
+                case CompilerIntrinsic.ResultUnwrap:
+                case CompilerIntrinsic.ResultUnwrapError:
+                case CompilerIntrinsic.ResultErrorMessage:
+                    GenerateExpression(expression.Arguments[0]);
+                    _currentFunction!.Emit(
+                        GetResultIntrinsicOpCode(intrinsic),
+                        expression.Location);
+                    return;
+
+                case CompilerIntrinsic.ArrayLen:
+                case CompilerIntrinsic.ArrayPush:
+                case CompilerIntrinsic.ArrayPop:
+                case CompilerIntrinsic.ArrayInsert:
+                case CompilerIntrinsic.ArrayRemove:
+                case CompilerIntrinsic.ArrayClear:
+                case CompilerIntrinsic.ArrayIsEmpty:
+                case CompilerIntrinsic.ArrayContains:
+                case CompilerIntrinsic.ArrayIndexOf:
+                    foreach (Expression argument in expression.Arguments)
+                    {
+                        GenerateExpression(argument);
+                    }
+
+                    _currentFunction!.Emit(
+                        GetArrayIntrinsicOpCode(intrinsic),
+                        expression.Location);
+                    return;
+
+                default:
+                    throw new InvalidOperationException(
+                        "未知的编译器内建函数。");
             }
-
-            _currentFunction!.Emit(
-                OpCode.Recover,
-                expression.Location);
-            return;
-        }
-
-        if (expression.ResultIntrinsic is ResultIntrinsic resultIntrinsic)
-        {
-            GenerateExpression(expression.Arguments[0]);
-
-            if (resultIntrinsic == ResultIntrinsic.Err)
-            {
-                int resultTypeConstant =
-                    _constants.Add(Value.FromType(expression.Type));
-                _currentFunction!.Emit(
-                    OpCode.ResultErr,
-                    expression.Location,
-                    resultTypeConstant);
-                return;
-            }
-
-            _currentFunction!.Emit(
-                GetResultIntrinsicOpCode(resultIntrinsic),
-                expression.Location);
-            return;
-        }
-
-        if (expression.Intrinsic is ArrayIntrinsic intrinsic)
-        {
-            foreach (Expression argument in expression.Arguments)
-            {
-                GenerateExpression(argument);
-            }
-
-            _currentFunction!.Emit(
-                GetArrayIntrinsicOpCode(intrinsic),
-                expression.Location);
-            return;
         }
 
         if (expression.IndirectVariable is VariableSymbol variable)
@@ -1364,35 +1377,35 @@ internal sealed class CodeGenerator
     }
 
     private static OpCode GetArrayIntrinsicOpCode(
-        ArrayIntrinsic intrinsic)
+        CompilerIntrinsic intrinsic)
     {
         return intrinsic switch
         {
-            ArrayIntrinsic.Len => OpCode.ArrayLen,
-            ArrayIntrinsic.Push => OpCode.ArrayPush,
-            ArrayIntrinsic.Pop => OpCode.ArrayPop,
-            ArrayIntrinsic.Insert => OpCode.ArrayInsert,
-            ArrayIntrinsic.Remove => OpCode.ArrayRemove,
-            ArrayIntrinsic.Clear => OpCode.ArrayClear,
-            ArrayIntrinsic.IsEmpty => OpCode.ArrayIsEmpty,
-            ArrayIntrinsic.Contains => OpCode.ArrayContains,
-            ArrayIntrinsic.IndexOf => OpCode.ArrayIndexOf,
+            CompilerIntrinsic.ArrayLen => OpCode.ArrayLen,
+            CompilerIntrinsic.ArrayPush => OpCode.ArrayPush,
+            CompilerIntrinsic.ArrayPop => OpCode.ArrayPop,
+            CompilerIntrinsic.ArrayInsert => OpCode.ArrayInsert,
+            CompilerIntrinsic.ArrayRemove => OpCode.ArrayRemove,
+            CompilerIntrinsic.ArrayClear => OpCode.ArrayClear,
+            CompilerIntrinsic.ArrayIsEmpty => OpCode.ArrayIsEmpty,
+            CompilerIntrinsic.ArrayContains => OpCode.ArrayContains,
+            CompilerIntrinsic.ArrayIndexOf => OpCode.ArrayIndexOf,
             _ => throw new InvalidOperationException(
                 "未知的数组内建函数。")
         };
     }
 
     private static OpCode GetResultIntrinsicOpCode(
-        ResultIntrinsic intrinsic)
+        CompilerIntrinsic intrinsic)
     {
         return intrinsic switch
         {
-            ResultIntrinsic.Ok => OpCode.ResultOk,
-            ResultIntrinsic.IsOk => OpCode.ResultIsOk,
-            ResultIntrinsic.IsErr => OpCode.ResultIsErr,
-            ResultIntrinsic.Unwrap => OpCode.ResultUnwrap,
-            ResultIntrinsic.UnwrapError => OpCode.ResultUnwrapError,
-            ResultIntrinsic.ErrorMessage => OpCode.ErrorMessage,
+            CompilerIntrinsic.ResultOk => OpCode.ResultOk,
+            CompilerIntrinsic.ResultIsOk => OpCode.ResultIsOk,
+            CompilerIntrinsic.ResultIsErr => OpCode.ResultIsErr,
+            CompilerIntrinsic.ResultUnwrap => OpCode.ResultUnwrap,
+            CompilerIntrinsic.ResultUnwrapError => OpCode.ResultUnwrapError,
+            CompilerIntrinsic.ResultErrorMessage => OpCode.ErrorMessage,
             _ => throw new InvalidOperationException(
                 "未知的 Result 内建函数。")
         };

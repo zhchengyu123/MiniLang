@@ -621,11 +621,7 @@ internal sealed class CallExpression : Expression
 
     public BuiltinDescriptor? Builtin { get; set; }
 
-    public ArrayIntrinsic? Intrinsic { get; set; }
-
-    public ResultIntrinsic? ResultIntrinsic { get; set; }
-
-    public ExceptionIntrinsic? ExceptionIntrinsic { get; set; }
+    public CompilerIntrinsic? Intrinsic { get; set; }
 
     public VariableSymbol? IndirectVariable { get; set; }
 

@@ -1,6 +1,7 @@
 using System.IO;
 using MiniLang.Cli;
 using Xunit;
+using TempDirectory = MiniLang.Tests.TestWorkspace;
 
 namespace MiniLang.Tests;
 
@@ -11,7 +12,7 @@ public sealed class ExamplesTests
     [
         (
             "hello.ml",
-            "Hello, MiniLang!\ntrue\n3.14159\n"
+            "Hello, MiniLang!\ntrue\n3.14159\n[i32; 10]\n"
         ),
         (
             "fib.ml",
@@ -246,34 +247,4 @@ public sealed class ExamplesTests
         string Output,
         string Error);
 
-    private sealed class TempDirectory : IDisposable
-    {
-        public TempDirectory()
-        {
-            Root = Path.Combine(
-                Path.GetTempPath(),
-                "MiniLangExamplesTests_" +
-                Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(Root);
-        }
-
-        public string Root { get; }
-
-        public string GetPath(string fileName)
-        {
-            return Path.Combine(Root, fileName);
-        }
-
-        public void Dispose()
-        {
-            try
-            {
-                Directory.Delete(Root, recursive: true);
-            }
-            catch
-            {
-                // 临时目录清理失败不影响测试结果。
-            }
-        }
-    }
 }

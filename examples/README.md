@@ -33,6 +33,7 @@ dotnet run --project src/MiniLang.Cli -- run examples/exceptions.ml
 Hello, MiniLang!
 true
 3.14159
+[i32; 10]
 ```
 
 `fib.ml` 输出：

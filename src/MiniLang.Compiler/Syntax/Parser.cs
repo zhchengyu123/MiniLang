@@ -1,6 +1,7 @@
 using System.Globalization;
 using MiniLang.Core;
 using MiniLang.Compiler.Lexing;
+using static MiniLang.Compiler.Diagnostics.CompilerDiagnostics;
 
 namespace MiniLang.Compiler.Syntax;
 
@@ -341,7 +342,7 @@ internal sealed class Parser
 
         if (expression is not CallExpression call)
         {
-            throw new CompileException(
+            throw Error(
                 expression.Location,
                 "defer 后必须是函数调用。");
         }
@@ -489,7 +490,7 @@ internal sealed class Parser
             if (expression is not IdentifierExpression &&
                 expression is not IndexExpression)
             {
-                throw new CompileException(
+                throw Error(
                     expression.Location,
                     "赋值左侧必须是变量名或数组下标。");
             }
@@ -1166,7 +1167,7 @@ internal sealed class Parser
 
             if (functionSyntax.Type is not TypeRef functionType)
             {
-                throw new CompileException(
+                throw Error(
                     functionSyntax.Location,
                     "函数类型数组的元素类型无效。");
             }
@@ -1228,14 +1229,14 @@ internal sealed class Parser
 
                 if (parameterSyntax.Type is not TypeRef parameterType)
                 {
-                    throw new CompileException(
+                    throw Error(
                         parameterSyntax.Location,
                         "函数类型的参数不能使用 typeof 类型表达式。");
                 }
 
                 if (!TypeRefInfo.IsValueType(parameterType))
                 {
-                    throw new CompileException(
+                    throw Error(
                         parameterSyntax.Location,
                         "函数类型的参数不能是 void。");
                 }
@@ -1262,7 +1263,7 @@ internal sealed class Parser
 
         if (returnSyntax.Type is not TypeRef returnType)
         {
-            throw new CompileException(
+            throw Error(
                 returnSyntax.Location,
                 "函数类型的返回类型不能使用 typeof 类型表达式。");
         }
@@ -1288,7 +1289,7 @@ internal sealed class Parser
 
         if (argumentSyntax.Type is not TypeRef argumentType)
         {
-            throw new CompileException(
+            throw Error(
                 argumentSyntax.Location,
                 "Result 的类型实参不能使用 typeof 类型表达式。");
         }
@@ -1417,10 +1418,4 @@ internal sealed class Parser
 
     private Token Current => _tokens[_position];
 
-    private static CompileException Error(
-        Token token,
-        string message)
-    {
-        return new CompileException(token.Location, message);
-    }
 }
