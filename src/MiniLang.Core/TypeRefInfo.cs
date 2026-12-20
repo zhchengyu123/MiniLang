@@ -253,6 +253,11 @@ public static class TypeRefInfo
             TypeRef elementType = GetArrayElementType(type);
             string element = ToKeyword(elementType);
 
+            if (elementType.IsFunction)
+            {
+                element = "(" + element + ")";
+            }
+
             if (type.FixedLength is int length)
             {
                 return "[" + element + "; " + length + "]";

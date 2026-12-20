@@ -20,6 +20,7 @@ dotnet run --project src/MiniLang.Cli -- run examples/fixed_arrays.ml
 dotnet run --project src/MiniLang.Cli -- run examples/type_values.ml
 dotnet run --project src/MiniLang.Cli -- run examples/functions.ml
 dotnet run --project src/MiniLang.Cli -- run examples/closures.ml
+dotnet run --project src/MiniLang.Cli -- run examples/function_arrays.ml
 ```
 
 `hello.ml` 输出：
@@ -137,6 +138,25 @@ fn(i32, i32) -> i32
 
 `closures.ml` 演示逃逸闭包、按引用共享被捕获变量、闭包捕获参数以及闭包
 捕获顶层块中的局部变量。
+
+`function_arrays.ml` 输出：
+
+```text
+16
+2
+true
+1
+7
+3
+(fn(i32) -> i32)[]
+[(fn(i32) -> i32); 2]
+16
+130
+14
+```
+
+`function_arrays.ml` 演示函数类型数组的字面量、下标读写、函数数组参数/
+返回值、函数数组闭包，以及固定长度和重复初始化。
 
 汇编示例：
 

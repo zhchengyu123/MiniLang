@@ -1060,10 +1060,16 @@ internal sealed class Binder
         }
 
         TypeRef? elementType = null;
+        TypeRef? expectedElementType =
+            expectedType is not null && expectedType.IsArray
+                ? TypeRefInfo.GetArrayElementType(expectedType)
+                : null;
 
         foreach (Expression element in literal.Elements)
         {
-            TypeRef currentType = BindExpression(element);
+            TypeRef currentType = BindExpression(
+                element,
+                expectedElementType);
             RequireValue(
                 currentType,
                 element.Location,
@@ -1105,9 +1111,6 @@ internal sealed class Binder
                     " 需要 " + fixedLength + " 个元素。");
             }
 
-            TypeRef expectedElementType =
-                TypeRefInfo.GetArrayElementType(expectedType);
-
             if (elementType != expectedElementType)
             {
                 throw Error(
@@ -1116,7 +1119,7 @@ internal sealed class Binder
                     TypeName(elementType!) +
                     "，但目标类型 " + TypeName(expectedType) +
                     " 的元素类型是 " +
-                    TypeName(expectedElementType) + "。");
+                    TypeName(expectedElementType!) + "。");
             }
 
             return expectedType;
@@ -1129,7 +1132,13 @@ internal sealed class Binder
         ArrayRepeatExpression expression,
         TypeRef? expectedType)
     {
-        TypeRef valueType = BindExpression(expression.Value);
+        TypeRef? expectedElementType =
+            expectedType is not null && expectedType.IsArray
+                ? TypeRefInfo.GetArrayElementType(expectedType)
+                : null;
+        TypeRef valueType = BindExpression(
+            expression.Value,
+            expectedElementType);
         RequireValue(
             valueType,
             expression.Value.Location,
@@ -1159,9 +1168,6 @@ internal sealed class Binder
         if (expectedType is not null &&
             expectedType.FixedLength is int fixedLength)
         {
-            TypeRef expectedElementType =
-                TypeRefInfo.GetArrayElementType(expectedType);
-
             if (valueType != expectedElementType)
             {
                 throw Error(
@@ -1169,7 +1175,7 @@ internal sealed class Binder
                     "数组重复元素类型为 " + TypeName(valueType) +
                     "，但目标类型 " + TypeName(expectedType) +
                     " 的元素类型是 " +
-                    TypeName(expectedElementType) + "。");
+                    TypeName(expectedElementType!) + "。");
             }
 
             if (expression.Count is not IntLiteralExpression countLiteral)

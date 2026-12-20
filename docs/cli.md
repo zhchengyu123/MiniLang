@@ -70,6 +70,7 @@ minilang run examples/fixed_arrays.ml
 minilang run examples/type_values.ml
 minilang run examples/functions.ml
 minilang run examples/closures.ml
+minilang run examples/function_arrays.ml
 ```
 
 ### 2.2 `check`

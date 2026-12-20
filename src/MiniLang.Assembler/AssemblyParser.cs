@@ -1207,6 +1207,24 @@ internal sealed partial class AssemblyParser
                     ResolveArrayElementType(instruction),
                     instruction.ArgumentCount);
 
+            case OpCode.ArrayNewTyped:
+            case OpCode.ArrayNewFixedTyped:
+                return new Instruction(
+                    instruction.Code,
+                    ResolveArrayElementTypeConstant(instruction),
+                    instruction.ArgumentCount);
+
+            case OpCode.ArrayRepeatTyped:
+                return new Instruction(
+                    instruction.Code,
+                    ResolveArrayElementTypeConstant(instruction));
+
+            case OpCode.ArrayRepeatFixedTyped:
+                return new Instruction(
+                    instruction.Code,
+                    ResolveArrayElementTypeConstant(instruction),
+                    instruction.ArgumentCount);
+
             default:
                 return new Instruction(instruction.Code);
         }
@@ -1230,6 +1248,36 @@ internal sealed partial class AssemblyParser
         }
 
         return TypeRefInfo.GetScalarCode(elementType);
+    }
+
+    private int ResolveArrayElementTypeConstant(
+        AssemblyInstruction instruction)
+    {
+        int index = ResolveConstant(instruction);
+        Value descriptor = _constants[index].Value;
+
+        if (!descriptor.IsType)
+        {
+            throw Error(
+                instruction.Line,
+                instruction.SymbolColumn,
+                "数组创建指令需要 type 类型常量，实际为 '" +
+                instruction.SymbolName + "'。");
+        }
+
+        TypeRef elementType = descriptor.AsType();
+
+        if (!TypeRefInfo.IsValid(elementType) ||
+            !TypeRefInfo.IsValueType(elementType) ||
+            elementType.IsArray)
+        {
+            throw Error(
+                instruction.Line,
+                instruction.SymbolColumn,
+                "数组创建指令的类型常量不是有效的非数组元素类型。");
+        }
+
+        return index;
     }
 
     private int ResolveConstant(AssemblyInstruction instruction)
@@ -1368,31 +1416,74 @@ internal sealed partial class AssemblyParser
                 context);
         }
 
+        if (token.Kind == AssemblyTokenKind.LeftParen)
+        {
+            TypeRef functionType = ParseParenthesizedFunctionType(
+                tokens,
+                ref index,
+                lineNumber,
+                context);
+            Expect(
+                tokens,
+                ref index,
+                AssemblyTokenKind.LeftBracket,
+                lineNumber,
+                "函数类型数组需要 '[]'。");
+            Expect(
+                tokens,
+                ref index,
+                AssemblyTokenKind.RightBracket,
+                lineNumber,
+                "函数类型数组需要 '[]'。");
+
+            if (TokenAt(tokens, index).Kind ==
+                AssemblyTokenKind.LeftBracket)
+            {
+                throw Error(
+                    lineNumber,
+                    TokenAt(tokens, index).Column,
+                    "暂不支持嵌套数组类型。");
+            }
+
+            return TypeRef.DynamicArrayOf(functionType);
+        }
+
         if (token.Kind == AssemblyTokenKind.LeftBracket)
         {
             index++;
             AssemblyToken elementToken = TokenAt(tokens, index);
+            TypeRef elementType;
 
-            if (elementToken.Kind != AssemblyTokenKind.Identifier)
+            if (elementToken.Kind == AssemblyTokenKind.LeftParen)
             {
-                throw Error(
+                elementType = ParseParenthesizedFunctionType(
+                    tokens,
+                    ref index,
                     lineNumber,
-                    elementToken.Column,
-                    "固定长度数组需要标量元素类型。");
+                    context);
             }
-
-            index++;
-
-            if (!TypeRefInfo.TryParseKeyword(
-                    elementToken.Text,
-                    out TypeRef elementType) ||
-                !TypeRefInfo.IsValueType(elementType))
+            else if (elementToken.Kind != AssemblyTokenKind.Identifier)
             {
                 throw Error(
                     lineNumber,
                     elementToken.Column,
-                    context + "元素类型无效：'" +
-                    elementToken.Text + "'。");
+                    "固定长度数组需要标量或括号函数元素类型。");
+            }
+            else
+            {
+                index++;
+
+                if (!TypeRefInfo.TryParseKeyword(
+                        elementToken.Text,
+                        out elementType) ||
+                    !TypeRefInfo.IsValueType(elementType))
+                {
+                    throw Error(
+                        lineNumber,
+                        elementToken.Column,
+                        context + "元素类型无效：'" +
+                        elementToken.Text + "'。");
+                }
             }
 
             Expect(
@@ -1490,6 +1581,44 @@ internal sealed partial class AssemblyParser
         }
 
         return type;
+    }
+
+    private TypeRef ParseParenthesizedFunctionType(
+        IReadOnlyList<AssemblyToken> tokens,
+        ref int index,
+        int lineNumber,
+        string context)
+    {
+        Expect(
+            tokens,
+            ref index,
+            AssemblyTokenKind.LeftParen,
+            lineNumber,
+            "函数类型数组需要 '('。");
+
+        AssemblyToken functionToken = TokenAt(tokens, index);
+
+        if (functionToken.Kind != AssemblyTokenKind.Identifier ||
+            functionToken.Text != "fn")
+        {
+            throw Error(
+                lineNumber,
+                functionToken.Column,
+                "括号内的数组元素类型必须是函数类型。");
+        }
+
+        TypeRef functionType = ParseFunctionType(
+            tokens,
+            ref index,
+            lineNumber,
+            context);
+        Expect(
+            tokens,
+            ref index,
+            AssemblyTokenKind.RightParen,
+            lineNumber,
+            "函数类型数组需要 ')'。");
+        return functionType;
     }
 
     private TypeRef ParseFunctionType(

@@ -169,5 +169,17 @@ public enum OpCode : byte
     LoadOuter = 0x31,
 
     /// <summary>写入外层变量；操作数：父环境深度、槽索引。</summary>
-    StoreOuter = 0x32
+    StoreOuter = 0x32,
+
+    /// <summary>按类型值常量创建可变长度数组；操作数：类型常量索引、元素数量。</summary>
+    ArrayNewTyped = 0x33,
+
+    /// <summary>按类型值常量创建重复元素数组；操作数：类型常量索引。</summary>
+    ArrayRepeatTyped = 0x34,
+
+    /// <summary>按类型值常量创建固定长度数组；操作数：类型常量索引、固定长度。</summary>
+    ArrayNewFixedTyped = 0x35,
+
+    /// <summary>按类型值常量创建重复元素固定数组；操作数：类型常量索引、固定长度。</summary>
+    ArrayRepeatFixedTyped = 0x36
 }

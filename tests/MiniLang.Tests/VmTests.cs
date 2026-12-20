@@ -1606,6 +1606,76 @@ public sealed class VmTests
         Assert.Equal("120\n", Run(source));
     }
 
+    [Fact]
+    public void Vm_FunctionArraysSupportLiteralsIndexingAndIntrinsics()
+    {
+        const string source = """
+            fn increment(value: i32) -> i32 { return value + 1; }
+            fn square(value: i32) -> i32 { return value * value; }
+
+            var operations: (fn(i32) -> i32)[] = [increment, square];
+            var first = operations[0];
+            print(first(3));
+            print(indexOf(operations, square));
+            print(contains(operations, increment));
+
+            operations[1] = increment;
+            var second = operations[1];
+            print(second(3));
+            print(contains(operations, square));
+
+            push(operations, square);
+            print(len(operations));
+            print(isEmpty(operations));
+            var popped = pop(operations);
+            print(popped(5));
+
+            var printers: (fn(i32) -> void)[] = [print, print];
+            var printer = printers[1];
+            printer(7);
+
+            var fixed: [(fn(i32) -> i32); 2] = [increment; 2];
+            var fixedOperation = fixed[1];
+            print(fixedOperation(9));
+
+            var empty: (fn(i32) -> i32)[] = [];
+            print(len(empty));
+            print(typeof(operations));
+            """;
+
+        Assert.Equal(
+            "4\n1\ntrue\n4\nfalse\n3\nfalse\n25\n7\n10\n0\n" +
+            "(fn(i32) -> i32)[]\n",
+            Run(source));
+    }
+
+    [Fact]
+    public void Vm_FunctionArraysHoldEscapingClosures()
+    {
+        const string source = """
+            fn makeOperations(base: i32) -> (fn(i32) -> i32)[] {
+                return [
+                    fn (value: i32) -> i32 { return base + value; },
+                    fn (value: i32) -> i32 { return base * value; }
+                ];
+            }
+
+            var operations = makeOperations(10);
+            var addTen = operations[0];
+            var timesTen = operations[1];
+            print(addTen(3));
+            print(timesTen(3));
+            print(contains(operations, addTen));
+            print(indexOf(operations, timesTen));
+
+            var other = makeOperations(10);
+            var otherAddTen = other[0];
+            print(addTen == otherAddTen);
+            """;
+
+        Assert.Equal("13\n30\ntrue\n1\nfalse\n", Run(source));
+    }
+
     private static BytecodeModule Compile(
         string source,
         bool includeDebugInfo = false,

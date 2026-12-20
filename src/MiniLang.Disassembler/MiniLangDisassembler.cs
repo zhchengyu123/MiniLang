@@ -381,6 +381,35 @@ public static class MiniLangDisassembler
                 instruction.Operand2.ToString(
                     CultureInfo.InvariantCulture),
 
+            OpCode.ArrayNewTyped =>
+                mnemonic + " c" +
+                instruction.Operand1.ToString(
+                    CultureInfo.InvariantCulture) +
+                ", " +
+                instruction.Operand2.ToString(
+                    CultureInfo.InvariantCulture),
+
+            OpCode.ArrayRepeatTyped =>
+                mnemonic + " c" +
+                instruction.Operand1.ToString(
+                    CultureInfo.InvariantCulture),
+
+            OpCode.ArrayNewFixedTyped =>
+                mnemonic + " c" +
+                instruction.Operand1.ToString(
+                    CultureInfo.InvariantCulture) +
+                ", " +
+                instruction.Operand2.ToString(
+                    CultureInfo.InvariantCulture),
+
+            OpCode.ArrayRepeatFixedTyped =>
+                mnemonic + " c" +
+                instruction.Operand1.ToString(
+                    CultureInfo.InvariantCulture) +
+                ", " +
+                instruction.Operand2.ToString(
+                    CultureInfo.InvariantCulture),
+
             _ => mnemonic
         };
     }

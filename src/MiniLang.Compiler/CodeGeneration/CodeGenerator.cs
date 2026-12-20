@@ -187,10 +187,11 @@ internal sealed class CodeGenerator
             return;
         }
 
-        if (symbol.ReturnType.IsFunction)
+        if (ContainsFunctionValue(symbol.ReturnType))
         {
             // 非 void 函数的所有路径都已验证必须返回；函数值不能作为
-            // 模块常量序列化，因此不再生成不可达的 null 函数回退。
+            // 模块常量序列化，因此不再为函数类型（或函数数组）生成
+            // 不可达的 null 函数回退。
             return;
         }
 
@@ -260,6 +261,18 @@ internal sealed class CodeGenerator
             _ => throw new InvalidOperationException(
                 "非 void 函数返回类型无效。")
         };
+    }
+
+    private static bool ContainsFunctionValue(TypeRef type)
+    {
+        if (type.IsFunction)
+        {
+            return true;
+        }
+
+        return type.IsArray &&
+               ContainsFunctionValue(
+                   TypeRefInfo.GetArrayElementType(type));
     }
 
     private static FunctionInfo CreateFunctionInfo(
@@ -1056,6 +1069,35 @@ internal sealed class CodeGenerator
                 element.Location);
         }
 
+        if (elementType.IsFunction)
+        {
+            int typeConstant =
+                _constants.Add(Value.FromType(elementType));
+
+            if (expression.Type.FixedLength is int fixedFunctionLength)
+            {
+                if (expression.Elements.Count != fixedFunctionLength)
+                {
+                    throw new InvalidOperationException(
+                        "固定长度数组字面量长度与类型不一致。");
+                }
+
+                _currentFunction!.Emit(
+                    OpCode.ArrayNewFixedTyped,
+                    expression.Location,
+                    typeConstant,
+                    fixedFunctionLength);
+                return;
+            }
+
+            _currentFunction!.Emit(
+                OpCode.ArrayNewTyped,
+                expression.Location,
+                typeConstant,
+                expression.Elements.Count);
+            return;
+        }
+
         if (expression.Type.FixedLength is int fixedLength)
         {
             if (expression.Elements.Count != fixedLength)
@@ -1092,6 +1134,29 @@ internal sealed class CodeGenerator
             TypeRefInfo.GetArrayElementType(expression.Type);
 
         GenerateExpression(expression.Value);
+
+        if (elementType.IsFunction)
+        {
+            int typeConstant =
+                _constants.Add(Value.FromType(elementType));
+
+            if (expression.Type.FixedLength is int fixedFunctionLength)
+            {
+                _currentFunction!.Emit(
+                    OpCode.ArrayRepeatFixedTyped,
+                    expression.Location,
+                    typeConstant,
+                    fixedFunctionLength);
+                return;
+            }
+
+            GenerateExpression(expression.Count);
+            _currentFunction!.Emit(
+                OpCode.ArrayRepeatTyped,
+                expression.Location,
+                typeConstant);
+            return;
+        }
 
         if (expression.Type.FixedLength is int fixedLength)
         {

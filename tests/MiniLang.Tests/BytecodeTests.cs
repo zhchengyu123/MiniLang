@@ -683,6 +683,78 @@ public sealed class BytecodeTests
     }
 
     [Fact]
+    public void BytecodeSerializer_RoundTripsFunctionTypeArrays()
+    {
+        TypeRef functionType = TypeRef.FunctionTypeOf(
+            new[] { TypeRef.I32 },
+            TypeRef.I32);
+        TypeRef dynamicArray =
+            TypeRef.DynamicArrayOf(functionType);
+        TypeRef fixedArray =
+            TypeRef.FixedArrayOf(functionType, 2);
+        var use = new FunctionInfo(
+            "use",
+            TypeRef.Void,
+            new[] { dynamicArray },
+            new[] { "operations" },
+            Array.Empty<TypeRef>(),
+            Array.Empty<string>(),
+            new[]
+            {
+                new Instruction(OpCode.ArrayNewTyped, 0, 0),
+                new Instruction(OpCode.ReturnVoid)
+            });
+        var make = new FunctionInfo(
+            "make",
+            dynamicArray,
+            Array.Empty<TypeRef>(),
+            Array.Empty<string>(),
+            Array.Empty<TypeRef>(),
+            Array.Empty<string>(),
+            new[]
+            {
+                new Instruction(OpCode.ArrayNewFixedTyped, 0, 0),
+                new Instruction(OpCode.Return)
+            });
+        var module = new BytecodeModule(
+            50,
+            0,
+            new[] { Value.FromType(functionType) },
+            new[]
+            {
+                new GlobalInfo("operations", dynamicArray),
+                new GlobalInfo("fixedOperations", fixedArray)
+            },
+            new[]
+            {
+                Entry(new Instruction(OpCode.ReturnVoid)),
+                use,
+                make
+            });
+
+        byte[] bytes = BytecodeSerializer.Serialize(module);
+        BytecodeModule loaded = BytecodeSerializer.Deserialize(bytes);
+
+        AssertModulesEqual(module, loaded);
+        Assert.Equal(bytes, BytecodeSerializer.Serialize(loaded));
+        Assert.Equal(
+            dynamicArray,
+            loaded.Globals[0].Type);
+        Assert.Equal(
+            fixedArray,
+            loaded.Globals[1].Type);
+        Assert.Equal(
+            dynamicArray,
+            loaded.Functions[1].ParameterTypes[0]);
+        Assert.Equal(
+            "(fn(i32) -> i32)[]",
+            TypeRefInfo.ToKeyword(loaded.Globals[0].Type));
+        Assert.Equal(
+            "[(fn(i32) -> i32); 2]",
+            TypeRefInfo.ToKeyword(loaded.Globals[1].Type));
+    }
+
+    [Fact]
     public void ModuleValidator_ValidatesFunctionReferenceOperands()
     {
         var valid = new BytecodeModule(
@@ -778,6 +850,78 @@ public sealed class BytecodeTests
 
         Assert.Throws<BytecodeValidationException>(
             () => ModuleValidator.Validate(invalidOuterDepth));
+    }
+
+    [Fact]
+    public void ModuleValidator_ValidatesTypedArrayCreationOperands()
+    {
+        TypeRef functionType = TypeRef.FunctionTypeOf(
+            new[] { TypeRef.I32 },
+            TypeRef.I32);
+        var valid = new BytecodeModule(
+            50,
+            0,
+            new[] { Value.FromType(functionType) },
+            Array.Empty<GlobalInfo>(),
+            new[]
+            {
+                Entry(
+                    new Instruction(OpCode.ArrayNewTyped, 0, 0),
+                    new Instruction(OpCode.ArrayRepeatTyped, 0),
+                    new Instruction(OpCode.ArrayNewFixedTyped, 0, 2),
+                    new Instruction(OpCode.ArrayRepeatFixedTyped, 0, 2),
+                    new Instruction(OpCode.ReturnVoid))
+            });
+
+        ModuleValidator.Validate(valid);
+
+        var notTypeConstant = new BytecodeModule(
+            50,
+            0,
+            new[] { Value.FromInt(1) },
+            Array.Empty<GlobalInfo>(),
+            new[]
+            {
+                Entry(
+                    new Instruction(OpCode.ArrayNewTyped, 0, 0),
+                    new Instruction(OpCode.ReturnVoid))
+            });
+
+        Assert.Throws<BytecodeValidationException>(
+            () => ModuleValidator.Validate(notTypeConstant));
+
+        var arrayElementType = new BytecodeModule(
+            50,
+            0,
+            new[]
+            {
+                Value.FromType(TypeRef.DynamicArrayOf(TypeRef.I32))
+            },
+            Array.Empty<GlobalInfo>(),
+            new[]
+            {
+                Entry(
+                    new Instruction(OpCode.ArrayNewTyped, 0, 0),
+                    new Instruction(OpCode.ReturnVoid))
+            });
+
+        Assert.Throws<BytecodeValidationException>(
+            () => ModuleValidator.Validate(arrayElementType));
+
+        var invalidConstantIndex = new BytecodeModule(
+            50,
+            0,
+            new[] { Value.FromType(functionType) },
+            Array.Empty<GlobalInfo>(),
+            new[]
+            {
+                Entry(
+                    new Instruction(OpCode.ArrayNewTyped, 1, 0),
+                    new Instruction(OpCode.ReturnVoid))
+            });
+
+        Assert.Throws<BytecodeValidationException>(
+            () => ModuleValidator.Validate(invalidConstantIndex));
     }
 
     private static FunctionInfo Entry(params Instruction[] instructions)

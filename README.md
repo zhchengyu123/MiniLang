@@ -51,7 +51,8 @@ minilang 命令行工具。
 - **数组**：支持一维可变长度数组 `T[]` 和固定长度数组 `[T; N]`、字面量、
   下标读写、引用语义、运行时边界检查，以及 `len`/`push`/`pop`/`insert`/
   `remove`/`clear`/`isEmpty`/`contains`/`indexOf`；固定长度数组的长度属于
-  类型并受编译期约束；单个数组长度受 VM 限制。
+  类型并受编译期约束；数组元素还可以是函数类型，写作
+  `(fn(i32) -> i32)[]` 或 `[(fn(i32) -> i32); N]`；单个数组长度受 VM 限制。
 - **MiniLang.Core**：共享类型（含函数类型）、值（含类型值和函数值）、
   字节码模块、常量池、模块校验、`.mlbc` 序列化和内置函数目录。
 - **MiniLang.Assembler / Disassembler**：`.mlasm` 两遍汇编和规范文本
@@ -80,6 +81,7 @@ dotnet run --project src/MiniLang.Cli -- run examples/fixed_arrays.ml
 dotnet run --project src/MiniLang.Cli -- run examples/type_values.ml
 dotnet run --project src/MiniLang.Cli -- run examples/functions.ml
 dotnet run --project src/MiniLang.Cli -- run examples/closures.ml
+dotnet run --project src/MiniLang.Cli -- run examples/function_arrays.ml
 dotnet run --project src/MiniLang.Cli -- compile examples/numbers.ml -o numbers.mlbc
 dotnet run --project src/MiniLang.Cli -- exec numbers.mlbc
 dotnet run --project src/MiniLang.Cli -- disasm numbers.mlbc
@@ -197,8 +199,8 @@ minilang help
 - [x] 后续扩展：结构类型表示与可变长度数组 `T[]`（第一版数组函数）。
 - [x] 后续扩展：默认数值字面量 `i32`/`f64` 与固定长度数组 `[T; N]`。
 - [x] 后续扩展：`typeof(expr)` 类型值与类型表达式。
-- [x] 后续扩展：函数类型、闭包、一等函数与用户函数重载。
+- [x] 后续扩展：函数类型、闭包、函数类型数组、一等函数与用户函数重载。
 
 当前已定稿范围包含一维可变长度数组和固定长度数组；嵌套数组/二维数组、
-函数类型数组、结构体、类、模块/导入系统、异常处理、泛型、用户
+结构体、类、模块/导入系统、异常处理、泛型、用户
 定义运算符尚未加入。`eval` 目前是一次性命令行入口，不保留会话状态。

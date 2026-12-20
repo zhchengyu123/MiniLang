@@ -56,6 +56,11 @@ public sealed class ExamplesTests
         (
             "closures.ml",
             "1\n2\n15\n3\n7\n"
+        ),
+        (
+            "function_arrays.ml",
+            "16\n2\ntrue\n1\n7\n3\n(fn(i32) -> i32)[]\n" +
+            "[(fn(i32) -> i32); 2]\n16\n130\n14\n"
         )
     ];
 

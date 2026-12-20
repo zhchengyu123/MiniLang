@@ -96,21 +96,25 @@
 - `bool`：`true` 或 `false`；
 - `string`：双引号字符串，支持 `\"`、`\\`、`\n`、`\r`、`\t`、`\uXXXX`。
 - `type`：一个类型名或类型语法，例如 `i32`、`i32[]`、`[i32; 2]`、
-  `fn(i32) -> i32`、`type`；
+  `fn(i32) -> i32`、`(fn(i32) -> i32)[]`、`type`；
   类型值可以表示 `void`、数组、函数类型和 `type` 自身。
 
-数组类型记作 `T[]`（可变长度）或 `[T; N]`（固定长度，例如 `[i32; 2]`），
-但数组本身是运行时值，不能用于 `.const`；类型值常量可以表示数组和函数
-类型。
+数组类型记作 `T[]`（可变长度）或 `[T; N]`（固定长度，例如 `[i32; 2]`）；
+函数类型作为数组元素时必须写作 `(fn(...) -> ...)[]` 或
+`[(fn(...) -> ...); N]`。数组本身是运行时值，不能用于 `.const`；类型值
+常量可以表示数组和函数类型。
 可变长度数组由 `array_new` /
 `array_repeat` 创建，固定长度数组由 `array_new_fixed` /
-`array_repeat_fixed` 创建。当前只支持标量元素类型，嵌套数组类型尚未开放。
+`array_repeat_fixed` 创建（仅标量元素类型）；函数元素数组使用
+`array_new_type` / `array_repeat_type` / `array_new_fixed_type` /
+`array_repeat_fixed_type`，第一个操作数是 `.const` 中表示元素类型的
+`type` 值常量。嵌套数组类型尚未开放。
 固定长度类型 `[T; N]` 中的分号属于类型语法；它位于方括号内，不会被当作
 行注释。
 
 函数类型记作 `fn(T1, T2) -> R`，参数类型不能是 `void`，返回类型可以是
 `void`；参数和返回类型可以嵌套函数类型。函数类型可用作全局变量、函数
-参数、局部变量、返回类型和类型值常量，但不能用作数组元素类型。
+参数、局部变量、返回类型、数组元素类型和类型值常量。
 
 `push` 只接受常量名，不能直接写立即数：
 
@@ -218,6 +222,10 @@ return_void
 | `array_repeat` | 元素类型名 | 创建重复元素数组；先压入元素，再压入重复数量 |
 | `array_new_fixed` | 元素类型名, 固定长度 | 创建固定长度数组；先按顺序压入元素，再执行指令 |
 | `array_repeat_fixed` | 元素类型名, 固定长度 | 创建重复元素固定长度数组；先压入元素，再执行指令 |
+| `array_new_type` | 类型常量名, 元素数量 | 按 `type` 值常量创建可变长度数组 |
+| `array_repeat_type` | 类型常量名 | 按 `type` 值常量创建重复元素数组；先压入元素和数量 |
+| `array_new_fixed_type` | 类型常量名, 固定长度 | 按 `type` 值常量创建固定长度数组 |
+| `array_repeat_fixed_type` | 类型常量名, 固定长度 | 按 `type` 值常量创建重复元素固定数组 |
 | `array_len`、`array_get`、`array_set`、`array_push`、`array_pop`、`array_insert`、`array_remove`、`array_clear`、`array_is_empty`、`array_contains`、`array_index_of` | 无 | 数组操作；栈效果见 [bytecode.md](bytecode.md) |
 | `jump`、`jump_if_false` | 标签名 | 目标为函数内指令索引 |
 | `call` | 函数名, 参数数量 | 目标函数必须存在，数量必须匹配 |
@@ -239,9 +247,21 @@ return_void
 解析；栈形状和实际类型由 VM 在运行时检查。因此，某些结构合法但栈类型
 不匹配的 `.mlasm` 仍能汇编成功，但执行时会报告运行时错误。
 
-数组元素类型操作数只接受标量类型名（包括 `type`），例如 `array_new i32, 2`、
+`array_new`/`array_repeat`/`array_new_fixed`/`array_repeat_fixed` 的元素
+类型操作数只接受标量类型名（包括 `type`），例如 `array_new i32, 2`、
 `array_repeat i32`、`array_new_fixed i32, 2`、`array_repeat_fixed i32, 2`、
-`array_new type, 2`；数组元素值在运行时按元素类型检查。
+`array_new type, 2`。函数元素数组使用 `array_new_type` 等指令，其第一个
+操作数是 `.const` 中表示元素类型的 `type` 值常量名，例如：
+
+```text
+.const functionType: type = fn(i32) -> i32
+array_new_type functionType, 2
+array_repeat_type functionType
+array_new_fixed_type functionType, 2
+array_repeat_fixed_type functionType, 2
+```
+
+数组元素值在运行时按元素类型检查；函数数组的元素使用函数值引用相等。
 
 `function_ref`、`builtin_ref`、`make_closure` 和 `call_indirect` 用于一等
 函数值：
@@ -337,6 +357,9 @@ call_indirect 2
 - 数组类型输出为 `T[]` 或 `[T; N]` 形式；`array_new i32, 2`、
   `array_repeat i32`、`array_new_fixed i32, 2` 和
   `array_repeat_fixed i32, 2` 使用第 2 节的文本形式。
+- 函数元素数组类型输出为 `(fn(...) -> ...)[]` 或
+  `[(fn(...) -> ...); N]` 形式；`array_new_type` 等指令输出目标类型值
+  常量的规范名称（如 `c0`）。
 - 函数类型输出为 `fn(i32, i32) -> i32` 形式；`function_ref` 输出目标函数的
   模块函数名，`builtin_ref` 输出内置函数符号，`make_closure` 输出目标
   函数的模块函数名，`load_outer`/`store_outer` 输出数字深度和槽索引，

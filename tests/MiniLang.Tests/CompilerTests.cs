@@ -2004,6 +2004,77 @@ public sealed class CompilerTests
     }
 
     [Fact]
+    public void Compile_FunctionTypeArrays()
+    {
+        const string source = """
+            fn increment(value: i32) -> i32 { return value + 1; }
+            fn square(value: i32) -> i32 { return value * value; }
+
+            fn applyAll(operations: (fn(i32) -> i32)[], value: i32) -> i32 {
+                var operation = operations[0];
+                return operation(value);
+            }
+
+            fn build() -> (fn(i32) -> i32)[] {
+                return [increment, square];
+            }
+
+            fn makeArray(value: i32) -> i32[] {
+                return [value];
+            }
+
+            var operations: (fn(i32) -> i32)[] = [increment, square];
+            var fixed: [(fn(i32) -> i32); 2] = [increment, square];
+            var repeatedFixed: [(fn(i32) -> i32); 2] = [increment; 2];
+            var repeated: (fn(i32) -> i32)[] = [square; 2];
+            """;
+
+        BytecodeModule module = Compile(source);
+        TypeRef functionType = TypeRef.FunctionTypeOf(
+            new[] { TypeRef.I32 },
+            TypeRef.I32);
+        TypeRef arrayType = TypeRef.DynamicArrayOf(functionType);
+        TypeRef fixedType = TypeRef.FixedArrayOf(functionType, 2);
+
+        Assert.Equal(arrayType, module.Globals[0].Type);
+        Assert.Equal(fixedType, module.Globals[1].Type);
+        Assert.Equal(fixedType, module.Globals[2].Type);
+        Assert.Equal(arrayType, module.Globals[3].Type);
+        Assert.Equal(
+            arrayType,
+            module.Functions
+                .Single(function => function.Name == "applyAll")
+                .ParameterTypes[0]);
+        Assert.Equal(
+            arrayType,
+            module.Functions
+                .Single(function => function.Name == "build")
+                .ReturnType);
+        Assert.Equal(
+            TypeRef.DynamicArrayOf(TypeRef.I32),
+            module.Functions
+                .Single(function => function.Name == "makeArray")
+                .ReturnType);
+        Assert.Contains(
+            module.Functions[0].Instructions,
+            instruction => instruction.Code == OpCode.ArrayNewTyped);
+        Assert.Contains(
+            module.Functions[0].Instructions,
+            instruction => instruction.Code == OpCode.ArrayNewFixedTyped);
+        Assert.Contains(
+            module.Functions[0].Instructions,
+            instruction => instruction.Code == OpCode.ArrayRepeatTyped);
+        Assert.Contains(
+            module.Functions[0].Instructions,
+            instruction => instruction.Code == OpCode.ArrayRepeatFixedTyped);
+        Assert.Contains(
+            module.Constants,
+            constant =>
+                constant.IsType &&
+                constant.AsType() == functionType);
+    }
+
+    [Fact]
     public void Compile_RejectsInvalidFunctionTypesAndConversions()
     {
         string[] invalidSources =
@@ -2026,7 +2097,18 @@ public sealed class CompilerTests
             "fn f(a: real, b: int) -> i32 { return 2; } " +
             "print(f(1int, 2int));",
             "fn f(a: i32) -> i32 { return a; } " +
-            "fn f(a: i64) -> i64 { return a; } var g = f;"
+            "fn f(a: i64) -> i64 { return a; } var g = f;",
+            "var fs: (fn(i32) -> i32)[] = [1];",
+            "var fs: (fn(i32) -> i32)[] = " +
+            "[fn (x: i32) -> f64 { return 1.0; }];",
+            "var fs: [(fn(i32) -> i32); 2] = " +
+            "[fn (x: i32) -> i32 { return x; }];",
+            "var fs: (fn(i32) -> i32)[][] = [];",
+            "var fs: (fn(i32))[] = [];",
+            "var fs: (i32)[] = [];",
+            "fn inc(value: i32) -> i32 { return value + 1; } " +
+            "var fs: [(fn(i32) -> i32); 2] = [inc; 2]; push(fs, inc);",
+            "var fs: (fn(i32) -> i32)[] = [print];"
         ];
 
         foreach (string source in invalidSources)

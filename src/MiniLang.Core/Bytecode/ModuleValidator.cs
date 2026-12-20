@@ -440,6 +440,42 @@ public static class ModuleValidator
                 }
 
                 break;
+
+            case OpCode.ArrayNewTyped:
+            case OpCode.ArrayRepeatTyped:
+            case OpCode.ArrayNewFixedTyped:
+            case OpCode.ArrayRepeatFixedTyped:
+                CheckIndex(
+                    instruction.Operand1,
+                    module.Constants.Count,
+                    "数组元素类型常量",
+                    function,
+                    instructionIndex);
+
+                Value typeConstant =
+                    module.Constants[instruction.Operand1];
+
+                if (!typeConstant.IsType)
+                {
+                    throw Fail(
+                        "函数 '" + function.Name + "' 的第 " +
+                        instructionIndex +
+                        " 条数组创建指令需要使用 type 类型常量。");
+                }
+
+                TypeRef typedElementType = typeConstant.AsType();
+
+                if (!TypeRefInfo.IsValid(typedElementType) ||
+                    !TypeRefInfo.IsValueType(typedElementType) ||
+                    typedElementType.IsArray)
+                {
+                    throw Fail(
+                        "函数 '" + function.Name + "' 的第 " +
+                        instructionIndex +
+                        " 条数组创建指令的元素类型无效。");
+                }
+
+                break;
         }
     }
 

@@ -897,6 +897,29 @@ internal sealed class Parser
             return ParseTypeOfType();
         }
 
+        if (token.Kind == TokenKind.LeftParen)
+        {
+            TypeRef functionElementType =
+                ParseArrayElementType();
+            Expect(
+                TokenKind.LeftBracket,
+                "函数类型数组需要 '[]'。");
+            Expect(
+                TokenKind.RightBracket,
+                "函数类型数组需要 '[]'。");
+
+            if (Check(TokenKind.LeftBracket))
+            {
+                throw Error(
+                    Current,
+                    "暂不支持嵌套数组类型。");
+            }
+
+            return new TypeSyntax(
+                token.Location,
+                TypeRef.DynamicArrayOf(functionElementType));
+        }
+
         if (token.Kind == TokenKind.LeftBracket)
         {
             return ParseFixedArrayType();
@@ -933,6 +956,58 @@ internal sealed class Parser
         }
 
         return new TypeSyntax(token.Location, type);
+    }
+
+    private TypeRef ParseArrayElementType()
+    {
+        Token token = Current;
+
+        if (token.Kind == TokenKind.LeftParen)
+        {
+            Advance();
+
+            if (Current.Kind != TokenKind.Fn)
+            {
+                throw Error(
+                    Current,
+                    "括号内的数组元素类型必须是函数类型。");
+            }
+
+            TypeSyntax functionSyntax = ParseFunctionType();
+
+            if (functionSyntax.Type is not TypeRef functionType)
+            {
+                throw new CompileException(
+                    functionSyntax.Location,
+                    "函数类型数组的元素类型无效。");
+            }
+
+            Expect(
+                TokenKind.RightParen,
+                "函数类型数组需要 ')'。");
+            return functionType;
+        }
+
+        if (token.Kind != TokenKind.TypeKeyword ||
+            !TypeRefInfo.TryParseKeyword(
+                token.Text,
+                out TypeRef elementType))
+        {
+            throw Error(
+                token,
+                "数组元素类型必须是标量类型或括号包裹的函数类型。");
+        }
+
+        Advance();
+
+        if (elementType.Kind == TypeKind.Void)
+        {
+            throw Error(
+                token,
+                "数组元素类型不能是 void。");
+        }
+
+        return elementType;
     }
 
     private TypeSyntax ParseFunctionType()
@@ -1016,26 +1091,7 @@ internal sealed class Parser
         Token start = Expect(
             TokenKind.LeftBracket,
             "固定长度数组类型需要 '['。");
-        Token elementToken = Current;
-
-        if (elementToken.Kind != TokenKind.TypeKeyword ||
-            !TypeRefInfo.TryParseKeyword(
-                elementToken.Text,
-                out TypeRef elementType))
-        {
-            throw Error(
-                elementToken,
-                "固定长度数组需要标量元素类型。");
-        }
-
-        Advance();
-
-        if (elementType.Kind == TypeKind.Void)
-        {
-            throw Error(
-                elementToken,
-                "数组元素类型不能是 void。");
-        }
+        TypeRef elementType = ParseArrayElementType();
 
         Expect(
             TokenKind.Semicolon,

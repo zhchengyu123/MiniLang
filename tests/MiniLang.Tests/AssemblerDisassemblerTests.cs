@@ -973,6 +973,78 @@ public sealed class AssemblerDisassemblerTests
     }
 
     [Fact]
+    public void Assembler_FunctionTypeArraysRoundTrip()
+    {
+        string source = Text(
+            ".precision 50",
+            ".entry main",
+            ".const t0: type = fn(i32) -> i32",
+            ".const c0: i32 = 12",
+            ".global operations: (fn(i32) -> i32)[]",
+            ".global fixedOperations: [(fn(i32) -> i32); 2]",
+            ".global repeated: (fn(i32) -> i32)[]",
+            ".global fixedRepeated: [(fn(i32) -> i32); 2]",
+            ".func main() -> void",
+            "    array_new_type t0, 0",
+            "    init_global operations",
+            "    function_ref add",
+            "    array_repeat_fixed_type t0, 2",
+            "    init_global fixedOperations",
+            "    function_ref add",
+            "    push c0",
+            "    array_repeat_type t0",
+            "    init_global repeated",
+            "    function_ref add",
+            "    function_ref add",
+            "    array_new_fixed_type t0, 2",
+            "    init_global fixedRepeated",
+            "    return_void",
+            ".endfunc",
+            ".func add(value: i32) -> i32",
+            "    load_local value",
+            "    return",
+            ".endfunc");
+        BytecodeModule module = Assemble(source);
+        TypeRef functionType = TypeRef.FunctionTypeOf(
+            new[] { TypeRef.I32 },
+            TypeRef.I32);
+
+        Assert.Equal(
+            TypeRef.DynamicArrayOf(functionType),
+            module.Globals[0].Type);
+        Assert.Equal(
+            TypeRef.FixedArrayOf(functionType, 2),
+            module.Globals[1].Type);
+        Assert.Equal(
+            TypeRef.DynamicArrayOf(functionType),
+            module.Globals[2].Type);
+        Assert.Equal(
+            TypeRef.FixedArrayOf(functionType, 2),
+            module.Globals[3].Type);
+        Assert.Equal(string.Empty, Execute(module));
+
+        string disassembly = Disassemble(module);
+
+        Assert.Contains(
+            ".global operations: (fn(i32) -> i32)[]",
+            disassembly);
+        Assert.Contains(
+            ".global fixedOperations: [(fn(i32) -> i32); 2]",
+            disassembly);
+        Assert.Contains("array_new_type", disassembly);
+        Assert.Contains("array_repeat_type", disassembly);
+        Assert.Contains("array_new_fixed_type", disassembly);
+        Assert.Contains("array_repeat_fixed_type", disassembly);
+
+        BytecodeModule reassembled = Assemble(disassembly);
+
+        Assert.Equal(
+            BytecodeSerializer.Serialize(module),
+            BytecodeSerializer.Serialize(reassembled));
+        Assert.Equal(string.Empty, Execute(reassembled));
+    }
+
+    [Fact]
     public void Assembler_RejectsInvalidArrayText()
     {
         string[][] invalidSources =
@@ -1055,6 +1127,44 @@ public sealed class AssemblerDisassemblerTests
                 ".entry main",
                 ".func main() -> void",
                 "    array_repeat_fixed i32, -1",
+                "    return_void",
+                ".endfunc"
+            },
+            new[]
+            {
+                ".precision 50",
+                ".entry main",
+                ".global values: (fn(i32) -> i32)[][]",
+                ".func main() -> void",
+                "    return_void",
+                ".endfunc"
+            },
+            new[]
+            {
+                ".precision 50",
+                ".entry main",
+                ".global values: (i32)[]",
+                ".func main() -> void",
+                "    return_void",
+                ".endfunc"
+            },
+            new[]
+            {
+                ".precision 50",
+                ".entry main",
+                ".const value: i32 = 1",
+                ".func main() -> void",
+                "    array_new_type value, 1",
+                "    return_void",
+                ".endfunc"
+            },
+            new[]
+            {
+                ".precision 50",
+                ".entry main",
+                ".const values: type = i32[]",
+                ".func main() -> void",
+                "    array_new_type values, 1",
                 "    return_void",
                 ".endfunc"
             }

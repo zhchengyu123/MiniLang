@@ -318,12 +318,28 @@ public sealed class VirtualMachine
                 ExecuteArrayNewFixed(frame, instruction);
                 break;
 
+            case OpCode.ArrayNewTyped:
+                ExecuteArrayNewTyped(frame, instruction);
+                break;
+
             case OpCode.ArrayRepeat:
                 ExecuteArrayRepeat(frame, instruction);
                 break;
 
+            case OpCode.ArrayRepeatTyped:
+                ExecuteArrayRepeatTyped(frame, instruction);
+                break;
+
             case OpCode.ArrayRepeatFixed:
                 ExecuteArrayRepeatFixed(frame, instruction);
+                break;
+
+            case OpCode.ArrayNewFixedTyped:
+                ExecuteArrayNewFixedTyped(frame, instruction);
+                break;
+
+            case OpCode.ArrayRepeatFixedTyped:
+                ExecuteArrayRepeatFixedTyped(frame, instruction);
                 break;
 
             case OpCode.ArrayLen:
@@ -1139,8 +1155,29 @@ public sealed class VirtualMachine
     {
         TypeRef elementType = GetArrayElementTypeOperand(
             instruction.Operand1);
-        int count = instruction.Operand2;
+        ExecuteArrayNewWithElementType(
+            frame,
+            elementType,
+            instruction.Operand2);
+    }
 
+    private void ExecuteArrayNewTyped(
+        CallFrame frame,
+        Instruction instruction)
+    {
+        TypeRef elementType = GetTypedArrayElementTypeOperand(
+            instruction.Operand1);
+        ExecuteArrayNewWithElementType(
+            frame,
+            elementType,
+            instruction.Operand2);
+    }
+
+    private void ExecuteArrayNewWithElementType(
+        CallFrame frame,
+        TypeRef elementType,
+        int count)
+    {
         if (_options.MaxArrayLength is int maxArrayLength &&
             count > maxArrayLength)
         {
@@ -1176,8 +1213,29 @@ public sealed class VirtualMachine
     {
         TypeRef elementType = GetArrayElementTypeOperand(
             instruction.Operand1);
-        int length = instruction.Operand2;
+        ExecuteArrayNewFixedWithElementType(
+            frame,
+            elementType,
+            instruction.Operand2);
+    }
 
+    private void ExecuteArrayNewFixedTyped(
+        CallFrame frame,
+        Instruction instruction)
+    {
+        TypeRef elementType = GetTypedArrayElementTypeOperand(
+            instruction.Operand1);
+        ExecuteArrayNewFixedWithElementType(
+            frame,
+            elementType,
+            instruction.Operand2);
+    }
+
+    private void ExecuteArrayNewFixedWithElementType(
+        CallFrame frame,
+        TypeRef elementType,
+        int length)
+    {
         if (_options.MaxArrayLength is int maxArrayLength &&
             length > maxArrayLength)
         {
@@ -1211,12 +1269,27 @@ public sealed class VirtualMachine
         CallFrame frame,
         Instruction instruction)
     {
+        TypeRef elementType = GetArrayElementTypeOperand(
+            instruction.Operand1);
+        ExecuteArrayRepeatWithElementType(frame, elementType);
+    }
+
+    private void ExecuteArrayRepeatTyped(
+        CallFrame frame,
+        Instruction instruction)
+    {
+        TypeRef elementType = GetTypedArrayElementTypeOperand(
+            instruction.Operand1);
+        ExecuteArrayRepeatWithElementType(frame, elementType);
+    }
+
+    private void ExecuteArrayRepeatWithElementType(
+        CallFrame frame,
+        TypeRef elementType)
+    {
         EnsureStack(frame, 2);
         Value countValue = Pop(frame);
         Value elementValue = Pop(frame);
-
-        TypeRef elementType = GetArrayElementTypeOperand(
-            instruction.Operand1);
 
         EnsureArrayElementType(
             elementValue,
@@ -1262,12 +1335,33 @@ public sealed class VirtualMachine
         CallFrame frame,
         Instruction instruction)
     {
-        EnsureStack(frame, 1);
-        Value elementValue = Pop(frame);
-
         TypeRef elementType = GetArrayElementTypeOperand(
             instruction.Operand1);
-        int length = instruction.Operand2;
+        ExecuteArrayRepeatFixedWithElementType(
+            frame,
+            elementType,
+            instruction.Operand2);
+    }
+
+    private void ExecuteArrayRepeatFixedTyped(
+        CallFrame frame,
+        Instruction instruction)
+    {
+        TypeRef elementType = GetTypedArrayElementTypeOperand(
+            instruction.Operand1);
+        ExecuteArrayRepeatFixedWithElementType(
+            frame,
+            elementType,
+            instruction.Operand2);
+    }
+
+    private void ExecuteArrayRepeatFixedWithElementType(
+        CallFrame frame,
+        TypeRef elementType,
+        int length)
+    {
+        EnsureStack(frame, 1);
+        Value elementValue = Pop(frame);
 
         if (_options.MaxArrayLength is int maxArrayLength &&
             length > maxArrayLength)
@@ -1477,6 +1571,36 @@ public sealed class VirtualMachine
         {
             throw RuntimeError(
                 "无效的数组元素类型编码 " + code + "。");
+        }
+
+        return elementType;
+    }
+
+    private TypeRef GetTypedArrayElementTypeOperand(int constantIndex)
+    {
+        if (constantIndex < 0 ||
+            constantIndex >= _module.Constants.Count)
+        {
+            throw RuntimeError(
+                "数组元素类型常量索引超出范围：" + constantIndex + "。");
+        }
+
+        Value descriptor = _module.Constants[constantIndex];
+
+        if (!descriptor.IsType)
+        {
+            throw RuntimeError(
+                "数组元素类型常量必须是 type 值。");
+        }
+
+        TypeRef elementType = descriptor.AsType();
+
+        if (!TypeRefInfo.IsValid(elementType) ||
+            !TypeRefInfo.IsValueType(elementType) ||
+            elementType.IsArray)
+        {
+            throw RuntimeError(
+                "无效的数组元素类型 " + TypeName(elementType) + "。");
         }
 
         return elementType;

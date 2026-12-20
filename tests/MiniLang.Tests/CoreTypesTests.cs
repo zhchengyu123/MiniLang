@@ -404,6 +404,59 @@ public sealed class CoreTypesTests
     }
 
     [Fact]
+    public void TypeRef_SupportsFunctionTypeArrays()
+    {
+        TypeRef functionType = TypeRef.FunctionTypeOf(
+            new[] { TypeRef.I32 },
+            TypeRef.I32);
+        TypeRef dynamicArray =
+            TypeRef.DynamicArrayOf(functionType);
+        TypeRef fixedArray =
+            TypeRef.FixedArrayOf(functionType, 2);
+        TypeRef returnsArray = TypeRef.FunctionTypeOf(
+            Array.Empty<TypeRef>(),
+            TypeRef.DynamicArrayOf(TypeRef.I32));
+        TypeRef acceptsArray = TypeRef.FunctionTypeOf(
+            new[] { dynamicArray },
+            TypeRef.I32);
+
+        Assert.True(dynamicArray.IsArray);
+        Assert.True(fixedArray.IsArray);
+        Assert.Equal(functionType, dynamicArray.ElementType);
+        Assert.Equal(functionType, fixedArray.ElementType);
+        Assert.True(TypeRefInfo.IsValueType(dynamicArray));
+        Assert.True(TypeRefInfo.IsValid(dynamicArray));
+        Assert.Equal(
+            "(fn(i32) -> i32)[]",
+            TypeRefInfo.ToKeyword(dynamicArray));
+        Assert.Equal(
+            "[(fn(i32) -> i32); 2]",
+            TypeRefInfo.ToKeyword(fixedArray));
+        Assert.Equal(
+            "fn() -> i32[]",
+            TypeRefInfo.ToKeyword(returnsArray));
+        Assert.Equal(
+            "fn((fn(i32) -> i32)[]) -> i32",
+            TypeRefInfo.ToKeyword(acceptsArray));
+        Assert.Throws<ArgumentException>(
+            () => TypeRefInfo.GetScalarCode(dynamicArray));
+
+        var array = new ArrayValue(fixedArray);
+        Assert.Equal(2, array.Count);
+        Assert.True(array[0].IsFunction);
+        Assert.True(array[0].AsFunction().IsNull);
+
+        array.Set(
+            0,
+            Value.FromFunction(FunctionValue.UserFunction(
+                3,
+                functionType)));
+
+        Assert.Equal(3, array[0].AsFunction().Id);
+        Assert.True(array[1].AsFunction().IsNull);
+    }
+
+    [Fact]
     public void BuiltinCatalog_ContainsStableIdsAndSymbols()
     {
         Assert.Equal(42, BuiltinCatalog.All.Count);
@@ -482,7 +535,7 @@ public sealed class CoreTypesTests
     [Fact]
     public void OpCodeInfo_MapsMnemonicsAndOperandCounts()
     {
-        Assert.Equal(51, OpCodeInfo.All.Count);
+        Assert.Equal(55, OpCodeInfo.All.Count);
         Assert.Equal((byte)0x00, (byte)OpCode.Push);
         Assert.Equal((byte)0x0E, (byte)OpCode.Pow);
         Assert.Equal((byte)0x16, (byte)OpCode.IntToReal);
@@ -500,6 +553,10 @@ public sealed class CoreTypesTests
         Assert.Equal((byte)0x30, (byte)OpCode.MakeClosure);
         Assert.Equal((byte)0x31, (byte)OpCode.LoadOuter);
         Assert.Equal((byte)0x32, (byte)OpCode.StoreOuter);
+        Assert.Equal((byte)0x33, (byte)OpCode.ArrayNewTyped);
+        Assert.Equal((byte)0x34, (byte)OpCode.ArrayRepeatTyped);
+        Assert.Equal((byte)0x35, (byte)OpCode.ArrayNewFixedTyped);
+        Assert.Equal((byte)0x36, (byte)OpCode.ArrayRepeatFixedTyped);
 
         Assert.Equal(1, OpCodeInfo.OperandCount(OpCode.Push));
         Assert.Equal(0, OpCodeInfo.OperandCount(OpCode.Add));
@@ -528,6 +585,14 @@ public sealed class CoreTypesTests
         Assert.Equal("make_closure", OpCodeInfo.GetMnemonic(OpCode.MakeClosure));
         Assert.Equal("load_outer", OpCodeInfo.GetMnemonic(OpCode.LoadOuter));
         Assert.Equal("store_outer", OpCodeInfo.GetMnemonic(OpCode.StoreOuter));
+        Assert.Equal(2, OpCodeInfo.OperandCount(OpCode.ArrayNewTyped));
+        Assert.Equal(1, OpCodeInfo.OperandCount(OpCode.ArrayRepeatTyped));
+        Assert.Equal(2, OpCodeInfo.OperandCount(OpCode.ArrayNewFixedTyped));
+        Assert.Equal(2, OpCodeInfo.OperandCount(OpCode.ArrayRepeatFixedTyped));
+        Assert.Equal("array_new_type", OpCodeInfo.GetMnemonic(OpCode.ArrayNewTyped));
+        Assert.Equal("array_repeat_type", OpCodeInfo.GetMnemonic(OpCode.ArrayRepeatTyped));
+        Assert.Equal("array_new_fixed_type", OpCodeInfo.GetMnemonic(OpCode.ArrayNewFixedTyped));
+        Assert.Equal("array_repeat_fixed_type", OpCodeInfo.GetMnemonic(OpCode.ArrayRepeatFixedTyped));
 
         Assert.True(OpCodeInfo.TryParseMnemonic("jump_if_false", out OpCode jump));
         Assert.Equal(OpCode.JumpIfFalse, jump);
