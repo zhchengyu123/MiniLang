@@ -89,7 +89,8 @@ internal sealed class Binder
             _entryFunction!,
             isFunctionBody: false,
             isInferenceMode: false,
-            callerFunctionId: null);
+            callerFunctionId: null,
+            lexicalParent: null);
 
         _context = scriptContext;
 
@@ -377,7 +378,9 @@ internal sealed class Binder
         statement.Symbol = symbol;
     }
 
-    private void BindFunction(FunctionDeclaration declaration)
+    private void BindFunction(
+        FunctionDeclaration declaration,
+        FunctionContext? lexicalParent = null)
     {
         FunctionSymbol symbol = declaration.Symbol ??
             throw new InvalidOperationException(
@@ -393,7 +396,8 @@ internal sealed class Binder
             symbol,
             isFunctionBody: true,
             isInferenceMode: symbol.IsReturnTypeInferred,
-            callerFunctionId: symbol.FunctionId);
+            callerFunctionId: symbol.FunctionId,
+            lexicalParent: lexicalParent);
 
         _context = context;
 
@@ -432,6 +436,7 @@ internal sealed class Binder
     private TypeRef BindFunctionLiteral(
         FunctionLiteralExpression expression)
     {
+        FunctionContext? lexicalParent = _context;
         string moduleName = "$fn" + _functions.Count;
         var declaration = new FunctionDeclaration(
             expression.Location,
@@ -448,7 +453,7 @@ internal sealed class Binder
 
         expression.Symbol = symbol;
         _functions.Add(symbol);
-        BindFunction(declaration);
+        BindFunction(declaration, lexicalParent);
 
         return TypeRef.FunctionTypeOf(
             symbol.ParameterTypes,
@@ -870,9 +875,9 @@ internal sealed class Binder
 
     private void BindAssignmentStatement(AssignmentStatement statement)
     {
-        VariableSymbol? target = LookupVariable(statement.Name);
+        VariableAccess? access = LookupVariable(statement.Name);
 
-        if (target is null)
+        if (access is null)
         {
             if (_functionsByName.ContainsKey(statement.Name))
             {
@@ -886,6 +891,7 @@ internal sealed class Binder
                 "未定义的变量 '" + statement.Name + "'。");
         }
 
+        VariableSymbol target = access.Value.Symbol;
         TypeRef valueType = BindExpression(
             statement.Value,
             target.Type);
@@ -903,6 +909,7 @@ internal sealed class Binder
         }
 
         statement.Target = target;
+        statement.CaptureDepth = access.Value.CaptureDepth;
     }
 
     private void BindIndexAssignmentStatement(
@@ -1373,12 +1380,13 @@ internal sealed class Binder
         IdentifierExpression expression,
         TypeRef? expectedType)
     {
-        VariableSymbol? symbol = LookupVariable(expression.Name);
+        VariableAccess? access = LookupVariable(expression.Name);
 
-        if (symbol is not null)
+        if (access is not null)
         {
-            expression.Symbol = symbol;
-            return symbol.Type;
+            expression.Symbol = access.Value.Symbol;
+            expression.CaptureDepth = access.Value.CaptureDepth;
+            return access.Value.Symbol.Type;
         }
 
         if (_functionsByName.TryGetValue(
@@ -1783,10 +1791,12 @@ internal sealed class Binder
             return builtin.ReturnType;
         }
 
-        VariableSymbol? variable = LookupVariable(expression.Name);
+        VariableAccess? access = LookupVariable(expression.Name);
 
-        if (variable is not null)
+        if (access is not null)
         {
+            VariableSymbol variable = access.Value.Symbol;
+
             if (!variable.Type.IsFunction)
             {
                 throw Error(
@@ -1824,6 +1834,8 @@ internal sealed class Binder
             }
 
             expression.IndirectVariable = variable;
+            expression.IndirectCaptureDepth =
+                access.Value.CaptureDepth;
             return functionType.ReturnType;
         }
 
@@ -2415,27 +2427,33 @@ internal sealed class Binder
         targets.Add(targetFunctionId);
     }
 
-    private VariableSymbol? LookupVariable(string name)
+    private VariableAccess? LookupVariable(string name)
     {
-        if (_context is not null)
+        int depth = 0;
+
+        for (FunctionContext? context = _context;
+             context is not null;
+             context = context.LexicalParent)
         {
-            for (int index = _context.Scopes.Count - 1;
+            for (int index = context.Scopes.Count - 1;
                  index >= 0;
                  index--)
             {
-                if (_context.Scopes[index].Symbols.TryGetValue(
+                if (context.Scopes[index].Symbols.TryGetValue(
                         name,
                         out LocalVariableSymbol? local))
                 {
-                    return local;
+                    return new VariableAccess(local, depth);
                 }
             }
+
+            depth++;
         }
 
         return _globalsByName.TryGetValue(
-            name,
-            out GlobalVariableSymbol? global)
-            ? global
+                name,
+                out GlobalVariableSymbol? global)
+            ? new VariableAccess(global, 0)
             : null;
     }
 
@@ -2575,6 +2593,10 @@ internal sealed class Binder
         TypeRef Type,
         SourceLocation Location);
 
+    private readonly record struct VariableAccess(
+        VariableSymbol Symbol,
+        int CaptureDepth);
+
     private sealed class LocalScope
     {
         public Dictionary<string, LocalVariableSymbol> Symbols { get; } =
@@ -2587,12 +2609,14 @@ internal sealed class Binder
             FunctionSymbol function,
             bool isFunctionBody,
             bool isInferenceMode,
-            int? callerFunctionId)
+            int? callerFunctionId,
+            FunctionContext? lexicalParent)
         {
             Function = function;
             IsFunctionBody = isFunctionBody;
             IsInferenceMode = isInferenceMode;
             CallerFunctionId = callerFunctionId;
+            LexicalParent = lexicalParent;
         }
 
         public FunctionSymbol Function { get; }
@@ -2602,6 +2626,8 @@ internal sealed class Binder
         public bool IsInferenceMode { get; }
 
         public int? CallerFunctionId { get; }
+
+        public FunctionContext? LexicalParent { get; }
 
         public SlotAllocator Allocator { get; } = new();
 

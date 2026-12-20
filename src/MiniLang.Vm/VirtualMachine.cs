@@ -105,7 +105,8 @@ public sealed class VirtualMachine
         _frames.Add(CreateFrame(
             _module.EntryFunctionId,
             Array.Empty<Value>(),
-            stackBase: 0));
+            stackBase: 0,
+            parentEnvironment: null));
 
         while (_frames.Count > 0)
         {
@@ -161,7 +162,8 @@ public sealed class VirtualMachine
     private CallFrame CreateFrame(
         int functionId,
         Value[] arguments,
-        int stackBase)
+        int stackBase,
+        FunctionEnvironment? parentEnvironment)
     {
         FunctionInfo function = _module.Functions[functionId];
         int parameterCount = function.ParameterTypes.Count;
@@ -175,8 +177,6 @@ public sealed class VirtualMachine
         int slotCount =
             parameterCount + function.LocalTypes.Count;
 
-        var locals = new Value[slotCount];
-        var localInitialized = new bool[slotCount];
         var slotTypes = new TypeRef[slotCount];
         var slotNames = new string[slotCount];
 
@@ -196,6 +196,11 @@ public sealed class VirtualMachine
                 function.LocalNames[index];
         }
 
+        var environment = new FunctionEnvironment(
+            parentEnvironment,
+            slotTypes,
+            slotNames);
+
         for (int index = 0; index < arguments.Length; index++)
         {
             Value argument = arguments[index];
@@ -210,17 +215,13 @@ public sealed class VirtualMachine
                     TypeName(expectedType) + "。");
             }
 
-            locals[index] = argument;
-            localInitialized[index] = true;
+            environment.SetValue(index, argument);
         }
 
         return new CallFrame(
             functionId,
             function,
-            locals,
-            localInitialized,
-            slotTypes,
-            slotNames,
+            environment,
             stackBase);
     }
 
@@ -397,6 +398,18 @@ public sealed class VirtualMachine
                 ExecuteCallIndirect(frame, instruction);
                 break;
 
+            case OpCode.MakeClosure:
+                ExecuteMakeClosure(frame, instruction);
+                break;
+
+            case OpCode.LoadOuter:
+                ExecuteLoadOuter(frame, instruction);
+                break;
+
+            case OpCode.StoreOuter:
+                ExecuteStoreOuter(frame, instruction);
+                break;
+
             case OpCode.Return:
                 ExecuteReturn(frame, returnVoid: false);
                 break;
@@ -413,31 +426,105 @@ public sealed class VirtualMachine
 
     private void LoadLocal(CallFrame frame, int slot)
     {
-        if (!frame.LocalInitialized[slot])
+        FunctionEnvironment environment = frame.Environment;
+
+        if (!environment.IsInitialized(slot))
         {
             throw RuntimeError(
-                "局部变量 '" + frame.SlotNames[slot] +
+                "局部变量 '" + environment.GetSlotName(slot) +
                 "' 尚未初始化。");
         }
 
-        Push(frame.Locals[slot]);
+        Push(environment.GetValue(slot));
     }
 
     private void StoreLocal(CallFrame frame, int slot)
     {
         Value value = Pop(frame);
-        TypeRef expectedType = frame.SlotTypes[slot];
+        FunctionEnvironment environment = frame.Environment;
+        TypeRef expectedType = environment.GetSlotType(slot);
 
         if (value.Type != expectedType)
         {
             throw RuntimeError(
                 "不能把 " + TypeName(value.Type) + " 值存入 " +
                 TypeName(expectedType) + " 类型的局部变量 '" +
-                frame.SlotNames[slot] + "'。");
+                environment.GetSlotName(slot) + "'。");
         }
 
-        frame.Locals[slot] = value;
-        frame.LocalInitialized[slot] = true;
+        environment.SetValue(slot, value);
+    }
+
+    private FunctionEnvironment GetOuterEnvironment(
+        CallFrame frame,
+        int depth)
+    {
+        FunctionEnvironment? environment = frame.Environment;
+
+        for (int index = 0; index < depth; index++)
+        {
+            environment = environment.Parent;
+
+            if (environment is null)
+            {
+                throw RuntimeError(
+                    "外层环境深度 " + depth + " 超出当前可用的闭包环境。");
+            }
+        }
+
+        return environment;
+    }
+
+    private void ExecuteLoadOuter(
+        CallFrame frame,
+        Instruction instruction)
+    {
+        int depth = instruction.Operand1;
+        int slot = instruction.Operand2;
+        FunctionEnvironment environment =
+            GetOuterEnvironment(frame, depth);
+
+        if (slot < 0 || slot >= environment.SlotCount)
+        {
+            throw RuntimeError("load_outer 的槽索引超出范围。");
+        }
+
+        if (!environment.IsInitialized(slot))
+        {
+            throw RuntimeError(
+                "外层变量 '" + environment.GetSlotName(slot) +
+                "' 尚未初始化。");
+        }
+
+        Push(environment.GetValue(slot));
+    }
+
+    private void ExecuteStoreOuter(
+        CallFrame frame,
+        Instruction instruction)
+    {
+        int depth = instruction.Operand1;
+        int slot = instruction.Operand2;
+        Value value = Pop(frame);
+        FunctionEnvironment environment =
+            GetOuterEnvironment(frame, depth);
+
+        if (slot < 0 || slot >= environment.SlotCount)
+        {
+            throw RuntimeError("store_outer 的槽索引超出范围。");
+        }
+
+        TypeRef expectedType = environment.GetSlotType(slot);
+
+        if (value.Type != expectedType)
+        {
+            throw RuntimeError(
+                "不能把 " + TypeName(value.Type) + " 值存入外层变量 '" +
+                environment.GetSlotName(slot) + "'，需要 " +
+                TypeName(expectedType) + "。");
+        }
+
+        environment.SetValue(slot, value);
     }
 
     private void LoadGlobal(int slot)
@@ -1715,7 +1802,8 @@ public sealed class VirtualMachine
         CallFrame calleeFrame = CreateFrame(
             functionId,
             arguments,
-            stackBase);
+            stackBase,
+            parentEnvironment: null);
 
         _frames.Add(calleeFrame);
     }
@@ -1800,6 +1888,28 @@ public sealed class VirtualMachine
         Push(Value.FromFunction(FunctionValue.UserFunction(
             functionId,
             functionType)));
+    }
+
+    private void ExecuteMakeClosure(
+        CallFrame frame,
+        Instruction instruction)
+    {
+        int functionId = instruction.Operand1;
+
+        if (functionId < 0 ||
+            functionId >= _module.Functions.Count)
+        {
+            throw RuntimeError("make_closure 的函数索引超出范围。");
+        }
+
+        FunctionInfo function = _module.Functions[functionId];
+        TypeRef functionType = TypeRef.FunctionTypeOf(
+            function.ParameterTypes,
+            function.ReturnType);
+        Push(Value.FromFunction(FunctionValue.UserFunction(
+            functionId,
+            functionType,
+            frame.Environment)));
     }
 
     private void ExecuteBuiltinRef(Instruction instruction)
@@ -1898,7 +2008,8 @@ public sealed class VirtualMachine
                 CallFrame calleeFrame = CreateFrame(
                     functionId,
                     arguments,
-                    stackBase);
+                    stackBase,
+                    functionReference.Environment);
                 _frames.Add(calleeFrame);
                 break;
             }
@@ -2374,18 +2485,12 @@ public sealed class VirtualMachine
         public CallFrame(
             int functionId,
             FunctionInfo function,
-            Value[] locals,
-            bool[] localInitialized,
-            TypeRef[] slotTypes,
-            string[] slotNames,
+            FunctionEnvironment environment,
             int stackBase)
         {
             FunctionId = functionId;
             Function = function;
-            Locals = locals;
-            LocalInitialized = localInitialized;
-            SlotTypes = slotTypes;
-            SlotNames = slotNames;
+            Environment = environment;
             StackBase = stackBase;
         }
 
@@ -2393,13 +2498,7 @@ public sealed class VirtualMachine
 
         public FunctionInfo Function { get; }
 
-        public Value[] Locals { get; }
-
-        public bool[] LocalInitialized { get; }
-
-        public TypeRef[] SlotTypes { get; }
-
-        public string[] SlotNames { get; }
+        public FunctionEnvironment Environment { get; }
 
         public int StackBase { get; }
 

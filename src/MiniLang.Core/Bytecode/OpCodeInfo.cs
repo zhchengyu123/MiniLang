@@ -61,7 +61,10 @@ public static class OpCodeInfo
         new(OpCode.ArrayRepeatFixed, "array_repeat_fixed", 2),
         new(OpCode.FunctionRef, "function_ref", 1),
         new(OpCode.BuiltinRef, "builtin_ref", 1),
-        new(OpCode.CallIndirect, "call_indirect", 1)
+        new(OpCode.CallIndirect, "call_indirect", 1),
+        new(OpCode.MakeClosure, "make_closure", 1),
+        new(OpCode.LoadOuter, "load_outer", 2),
+        new(OpCode.StoreOuter, "store_outer", 2)
     ];
 
     private static readonly IReadOnlyList<OpCodeDefinition> DefinitionList =

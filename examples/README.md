@@ -19,6 +19,7 @@ dotnet run --project src/MiniLang.Cli -- run examples/arrays.ml
 dotnet run --project src/MiniLang.Cli -- run examples/fixed_arrays.ml
 dotnet run --project src/MiniLang.Cli -- run examples/type_values.ml
 dotnet run --project src/MiniLang.Cli -- run examples/functions.ml
+dotnet run --project src/MiniLang.Cli -- run examples/closures.ml
 ```
 
 `hello.ml` 输出：
@@ -123,6 +124,19 @@ type
 9
 fn(i32, i32) -> i32
 ```
+
+`closures.ml` 输出：
+
+```text
+1
+2
+15
+3
+7
+```
+
+`closures.ml` 演示逃逸闭包、按引用共享被捕获变量、闭包捕获参数以及闭包
+捕获顶层块中的局部变量。
 
 汇编示例：
 

@@ -1103,6 +1103,24 @@ public sealed class AssemblerDisassemblerTests
             {
                 ".precision 50",
                 ".entry main",
+                ".func main() -> void",
+                "    make_closure missing",
+                "    return_void",
+                ".endfunc"
+            },
+            new[]
+            {
+                ".precision 50",
+                ".entry main",
+                ".func main() -> void",
+                "    load_outer 1",
+                "    return_void",
+                ".endfunc"
+            },
+            new[]
+            {
+                ".precision 50",
+                ".entry main",
                 ".const c0: i32 = 1",
                 ".func main(callback: fn(void) -> i32) -> i32",
                 "    push c0",

@@ -1484,6 +1484,128 @@ public sealed class VmTests
         Assert.Equal("3\n4.0\n", Run(source));
     }
 
+    [Fact]
+    public void Vm_ClosuresCaptureByReferenceAndEscape()
+    {
+        const string source = """
+            fn makeCounter() -> fn() -> i32 {
+                var count = 0;
+                return fn () -> i32 {
+                    count = count + 1;
+                    return count;
+                };
+            }
+
+            fn invoke(callback: fn() -> i32) -> i32 {
+                return callback();
+            }
+
+            var first = makeCounter();
+            var second = makeCounter();
+            print(first());
+            print(first());
+            print(second());
+            print(invoke(first));
+            """;
+
+        Assert.Equal("1\n2\n1\n3\n", Run(source));
+    }
+
+    [Fact]
+    public void Vm_ClosuresCaptureParametersAndNestedEnvironments()
+    {
+        const string source = """
+            fn makeAdder(base: i32) -> fn(i32) -> i32 {
+                return fn (value: i32) -> i32 {
+                    return base + value;
+                };
+            }
+
+            fn makeNested() -> fn() -> i32 {
+                var x = 0;
+                var middle = fn () -> fn() -> i32 {
+                    var y = 10;
+                    return fn () -> i32 {
+                        x = x + 1;
+                        y = y + 1;
+                        return x + y;
+                    };
+                };
+                return middle();
+            }
+
+            var addFive = makeAdder(5);
+            print(addFive(10));
+            var nested = makeNested();
+            print(nested());
+            print(nested());
+            """;
+
+        Assert.Equal("15\n12\n14\n", Run(source));
+    }
+
+    [Fact]
+    public void Vm_ClosuresCaptureScriptLocals()
+    {
+        const string source = """
+            {
+                var value = 5;
+                var read = fn () -> i32 { return value; };
+                var bump = fn () -> i32 {
+                    value = value + 1;
+                    return value;
+                };
+                print(read());
+                print(bump());
+                print(read());
+            }
+            """;
+
+        Assert.Equal("5\n6\n6\n", Run(source));
+    }
+
+    [Fact]
+    public void Vm_ClosureEqualityIncludesEnvironment()
+    {
+        const string source = """
+            fn make() -> fn() -> i32 {
+                return fn () -> i32 { return 1; };
+            }
+
+            var first = make();
+            var second = make();
+            var alias = first;
+            print(first == second);
+            print(first == alias);
+            print(typeof(first));
+            """;
+
+        Assert.Equal("false\ntrue\nfn() -> i32\n", Run(source));
+    }
+
+    [Fact]
+    public void Vm_ClosureCanRecurseThroughCapturedVariable()
+    {
+        const string source = """
+            fn makeFactorial() -> fn(i32) -> i32 {
+                var factorial: fn(i32) -> i32 =
+                    fn (n: i32) -> i32 { return 1; };
+                factorial = fn (n: i32) -> i32 {
+                    if (n <= 1) {
+                        return 1;
+                    }
+                    return n * factorial(n - 1);
+                };
+                return factorial;
+            }
+
+            var factorial = makeFactorial();
+            print(factorial(5));
+            """;
+
+        Assert.Equal("120\n", Run(source));
+    }
+
     private static BytecodeModule Compile(
         string source,
         bool includeDebugInfo = false,

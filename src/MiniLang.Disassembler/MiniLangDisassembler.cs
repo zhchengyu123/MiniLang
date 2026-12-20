@@ -320,6 +320,18 @@ public static class MiniLangDisassembler
                 instruction.Operand1.ToString(
                     CultureInfo.InvariantCulture),
 
+            OpCode.MakeClosure =>
+                mnemonic + " " +
+                module.Functions[instruction.Operand1].Name,
+
+            OpCode.LoadOuter or OpCode.StoreOuter =>
+                mnemonic + " " +
+                instruction.Operand1.ToString(
+                    CultureInfo.InvariantCulture) +
+                ", " +
+                instruction.Operand2.ToString(
+                    CultureInfo.InvariantCulture),
+
             OpCode.Convert =>
                 mnemonic + " " +
                 (TypeRefInfo.TryGetScalarType(

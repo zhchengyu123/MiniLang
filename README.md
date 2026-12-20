@@ -28,9 +28,9 @@ minilang 命令行工具。
 
 - **MiniLang.Numerics**：任意精度十进制实数（`real`）数值库，使用可配置
   有效数字精度和十进制舍入，支持 NaN、正负无穷大、开方和乘方。
-- **MiniLang.Compiler**：将 `.ml` 源语言编译为字节码，支持函数、递归、
-  类型推导、结构类型、数组、全局/局部作用域、控制流、短路逻辑、内置函数
-  和调试信息。
+- **MiniLang.Compiler**：将 `.ml` 源语言编译为字节码，支持函数、闭包、
+  递归、类型推导、结构类型、数组、全局/局部作用域、控制流、短路逻辑、
+  内置函数和调试信息。
 - **固定宽度数值类型**：支持 `i8`..`i128`、`u8`..`u128`、`f32`、`f64`
   和 Unicode 标量 `char`，包含类型后缀字面量、显式转换、范围检查和
   字节码/汇编往返。
@@ -40,14 +40,14 @@ minilang 命令行工具。
 - **类型值与类型表达式**：`typeof(expr)` 返回静态类型的 `type` 类型值，
   可比较、打印和传递；也支持在类型标注中写 `typeof(expr)`；查询不会
   求值操作数。
-- **函数类型与一等函数**：支持 `fn(i32, i32) -> i32` 函数类型、命名函数值、
-  匿名函数表达式、自动函数类型推导、内置函数值和非捕获函数值；闭包留到
-  后续阶段。
+- **函数类型与闭包**：支持 `fn(i32, i32) -> i32` 函数类型、命名函数值、
+  匿名函数表达式、自动函数类型推导、内置函数值，以及按引用捕获并可逃逸
+  的闭包。
 - **函数重载**：用户函数可以按参数类型重载，调用时按实参类型解析；通过
   函数类型标注可以消歧重载函数值。
 - **MiniLang.Vm**：执行字节码，支持显式调用帧、运行时类型/栈检查、
   全局/局部初始化检查、逐指令跟踪，以及最大执行步数、调用帧数和
-  操作数栈大小限制；支持函数值间接调用；运行时错误会附带调用栈。
+  操作数栈大小限制；支持函数值间接调用和闭包环境；运行时错误会附带调用栈。
 - **数组**：支持一维可变长度数组 `T[]` 和固定长度数组 `[T; N]`、字面量、
   下标读写、引用语义、运行时边界检查，以及 `len`/`push`/`pop`/`insert`/
   `remove`/`clear`/`isEmpty`/`contains`/`indexOf`；固定长度数组的长度属于
@@ -79,6 +79,7 @@ dotnet run --project src/MiniLang.Cli -- run examples/arrays.ml
 dotnet run --project src/MiniLang.Cli -- run examples/fixed_arrays.ml
 dotnet run --project src/MiniLang.Cli -- run examples/type_values.ml
 dotnet run --project src/MiniLang.Cli -- run examples/functions.ml
+dotnet run --project src/MiniLang.Cli -- run examples/closures.ml
 dotnet run --project src/MiniLang.Cli -- compile examples/numbers.ml -o numbers.mlbc
 dotnet run --project src/MiniLang.Cli -- exec numbers.mlbc
 dotnet run --project src/MiniLang.Cli -- disasm numbers.mlbc
@@ -196,8 +197,8 @@ minilang help
 - [x] 后续扩展：结构类型表示与可变长度数组 `T[]`（第一版数组函数）。
 - [x] 后续扩展：默认数值字面量 `i32`/`f64` 与固定长度数组 `[T; N]`。
 - [x] 后续扩展：`typeof(expr)` 类型值与类型表达式。
-- [x] 后续扩展：函数类型、非捕获一等函数与用户函数重载。
+- [x] 后续扩展：函数类型、闭包、一等函数与用户函数重载。
 
 当前已定稿范围包含一维可变长度数组和固定长度数组；嵌套数组/二维数组、
-函数类型数组、闭包、结构体、类、模块/导入系统、异常处理、泛型、用户
+函数类型数组、结构体、类、模块/导入系统、异常处理、泛型、用户
 定义运算符尚未加入。`eval` 目前是一次性命令行入口，不保留会话状态。

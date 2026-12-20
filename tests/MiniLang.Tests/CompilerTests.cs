@@ -1962,6 +1962,48 @@ public sealed class CompilerTests
     }
 
     [Fact]
+    public void Compile_ClosuresCaptureOuterVariables()
+    {
+        const string source = """
+            fn makeCounter() -> fn() -> i32 {
+                var count = 0;
+                return fn () -> i32 {
+                    count = count + 1;
+                    return count;
+                };
+            }
+            """;
+
+        BytecodeModule module = Compile(source);
+
+        Assert.Equal(
+            new[]
+            {
+                "$script",
+                "makeCounter",
+                "$fn2"
+            },
+            module.Functions.Select(function => function.Name).ToArray());
+        Assert.Contains(
+            module.Functions[1].Instructions,
+            instruction =>
+                instruction.Code == OpCode.MakeClosure &&
+                instruction.Operand1 == 2);
+        Assert.Contains(
+            module.Functions[2].Instructions,
+            instruction =>
+                instruction.Code == OpCode.LoadOuter &&
+                instruction.Operand1 == 1 &&
+                instruction.Operand2 == 0);
+        Assert.Contains(
+            module.Functions[2].Instructions,
+            instruction =>
+                instruction.Code == OpCode.StoreOuter &&
+                instruction.Operand1 == 1 &&
+                instruction.Operand2 == 0);
+    }
+
+    [Fact]
     public void Compile_RejectsInvalidFunctionTypesAndConversions()
     {
         string[] invalidSources =
@@ -1975,8 +2017,8 @@ public sealed class CompilerTests
             "var p = print;",
             "var p: fn(i32) -> i32 = print;",
             "var x = 1; print(x(2));",
-            "fn outer() -> i32 { var x = 1; " +
-            "var f = fn () -> i32 { return x; }; return f(); }",
+            "fn outer() -> i32 { var f = fn () -> i32 { " +
+            "return later; }; var later = 1; return f(); }",
             "fn f(a: i32) -> i32 { return a; } " +
             "fn f(a: i32) -> i64 { return 1i64; }",
             "fn f(a: i32) -> i32 { return a; } print(f(1i64));",

@@ -373,6 +373,27 @@ public static class ModuleValidator
                     instructionIndex);
                 break;
 
+            case OpCode.MakeClosure:
+                CheckIndex(
+                    instruction.Operand1,
+                    module.Functions.Count,
+                    "闭包函数索引",
+                    function,
+                    instructionIndex);
+                break;
+
+            case OpCode.LoadOuter:
+            case OpCode.StoreOuter:
+                if (instruction.Operand1 < 1)
+                {
+                    throw Fail(
+                        "函数 '" + function.Name + "' 的第 " +
+                        instructionIndex +
+                        " 条外层变量指令的深度必须至少为 1。");
+                }
+
+                break;
+
             case OpCode.BuiltinRef:
                 if (!BuiltinCatalog.TryGetById(
                         (BuiltinId)instruction.Operand1,

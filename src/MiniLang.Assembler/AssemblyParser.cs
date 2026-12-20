@@ -776,7 +776,45 @@ internal sealed partial class AssemblyParser
             OpCodeInfo.GetDefinition(code);
         AssemblyInstruction instruction;
 
-        if (code == OpCode.CallIndirect)
+        if (code == OpCode.LoadOuter ||
+            code == OpCode.StoreOuter)
+        {
+            int index = 1;
+            AssemblyToken depthToken = Expect(
+                tokens,
+                ref index,
+                AssemblyTokenKind.Number,
+                lineNumber,
+                "外层变量指令需要父环境深度。");
+            int depth = ParseNonNegativeInt(
+                depthToken,
+                lineNumber,
+                "外层变量指令需要非负整数深度。");
+            Expect(
+                tokens,
+                ref index,
+                AssemblyTokenKind.Comma,
+                lineNumber,
+                "外层变量指令的两个操作数需要用 ',' 分隔。");
+            AssemblyToken slotToken = Expect(
+                tokens,
+                ref index,
+                AssemblyTokenKind.Number,
+                lineNumber,
+                "外层变量指令需要槽索引。");
+            int slot = ParseNonNegativeInt(
+                slotToken,
+                lineNumber,
+                "外层变量指令需要非负整数槽索引。");
+            EnsureEndOfLine(tokens, index, lineNumber);
+            instruction = new AssemblyInstruction(
+                code,
+                lineNumber,
+                argumentCount: slot,
+                argumentCountColumn: slotToken.Column,
+                firstNumber: depth);
+        }
+        else if (code == OpCode.CallIndirect)
         {
             int index = 1;
             AssemblyToken argumentToken = Expect(
@@ -1112,6 +1150,22 @@ internal sealed partial class AssemblyParser
             case OpCode.CallIndirect:
                 return new Instruction(
                     instruction.Code,
+                    instruction.ArgumentCount);
+
+            case OpCode.MakeClosure:
+                return new Instruction(
+                    instruction.Code,
+                    ResolveFunction(instruction));
+
+            case OpCode.LoadOuter:
+            case OpCode.StoreOuter:
+                return new Instruction(
+                    instruction.Code,
+                    instruction.FirstNumber ??
+                    throw Error(
+                        instruction.Line,
+                        instruction.SymbolColumn,
+                        "外层变量指令缺少深度。"),
                     instruction.ArgumentCount);
 
             case OpCode.Convert:

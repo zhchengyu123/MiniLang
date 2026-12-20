@@ -187,6 +187,13 @@ internal sealed class CodeGenerator
             return;
         }
 
+        if (symbol.ReturnType.IsFunction)
+        {
+            // 非 void 函数的所有路径都已验证必须返回；函数值不能作为
+            // 模块常量序列化，因此不再生成不可达的 null 函数回退。
+            return;
+        }
+
         if (symbol.ReturnType.IsArray)
         {
             TypeRef elementType =
@@ -529,26 +536,10 @@ internal sealed class CodeGenerator
             target.Type,
             statement.Value.Location);
 
-        switch (target)
-        {
-            case LocalVariableSymbol local:
-                _currentFunction!.Emit(
-                    OpCode.StoreLocal,
-                    statement.Location,
-                    local.Slot);
-                break;
-
-            case GlobalVariableSymbol global:
-                _currentFunction!.Emit(
-                    OpCode.StoreGlobal,
-                    statement.Location,
-                    global.Slot);
-                break;
-
-            default:
-                throw new InvalidOperationException(
-                    "未知的变量符号类型。");
-        }
+        EmitStoreVariable(
+            target,
+            statement.CaptureDepth,
+            statement.Location);
     }
 
     private void GenerateExpression(Expression expression)
@@ -666,27 +657,10 @@ internal sealed class CodeGenerator
     {
         if (expression.Symbol is VariableSymbol symbol)
         {
-            switch (symbol)
-            {
-                case LocalVariableSymbol local:
-                    _currentFunction!.Emit(
-                        OpCode.LoadLocal,
-                        expression.Location,
-                        local.Slot);
-                    break;
-
-                case GlobalVariableSymbol global:
-                    _currentFunction!.Emit(
-                        OpCode.LoadGlobal,
-                        expression.Location,
-                        global.Slot);
-                    break;
-
-                default:
-                    throw new InvalidOperationException(
-                        "未知的变量符号类型。");
-            }
-
+            EmitLoadVariable(
+                symbol,
+                expression.CaptureDepth,
+                expression.Location);
             return;
         }
 
@@ -719,9 +693,87 @@ internal sealed class CodeGenerator
             throw new InvalidOperationException(
                 "匿名函数缺少函数符号。");
         _currentFunction!.Emit(
-            OpCode.FunctionRef,
+            OpCode.MakeClosure,
             expression.Location,
             symbol.FunctionId);
+    }
+
+    private void EmitLoadVariable(
+        VariableSymbol symbol,
+        int captureDepth,
+        SourceLocation location)
+    {
+        switch (symbol)
+        {
+            case GlobalVariableSymbol global:
+                _currentFunction!.Emit(
+                    OpCode.LoadGlobal,
+                    location,
+                    global.Slot);
+                break;
+
+            case LocalVariableSymbol local:
+                if (captureDepth == 0)
+                {
+                    _currentFunction!.Emit(
+                        OpCode.LoadLocal,
+                        location,
+                        local.Slot);
+                }
+                else
+                {
+                    _currentFunction!.Emit(
+                        OpCode.LoadOuter,
+                        location,
+                        captureDepth,
+                        local.Slot);
+                }
+
+                break;
+
+            default:
+                throw new InvalidOperationException(
+                    "未知的变量符号类型。");
+        }
+    }
+
+    private void EmitStoreVariable(
+        VariableSymbol symbol,
+        int captureDepth,
+        SourceLocation location)
+    {
+        switch (symbol)
+        {
+            case GlobalVariableSymbol global:
+                _currentFunction!.Emit(
+                    OpCode.StoreGlobal,
+                    location,
+                    global.Slot);
+                break;
+
+            case LocalVariableSymbol local:
+                if (captureDepth == 0)
+                {
+                    _currentFunction!.Emit(
+                        OpCode.StoreLocal,
+                        location,
+                        local.Slot);
+                }
+                else
+                {
+                    _currentFunction!.Emit(
+                        OpCode.StoreOuter,
+                        location,
+                        captureDepth,
+                        local.Slot);
+                }
+
+                break;
+
+            default:
+                throw new InvalidOperationException(
+                    "未知的变量符号类型。");
+        }
     }
 
     private void GenerateUnaryExpression(UnaryExpression expression)
@@ -893,26 +945,10 @@ internal sealed class CodeGenerator
                 throw new InvalidOperationException(
                     "间接调用目标不是函数类型。");
 
-            switch (variable)
-            {
-                case LocalVariableSymbol local:
-                    _currentFunction!.Emit(
-                        OpCode.LoadLocal,
-                        expression.Location,
-                        local.Slot);
-                    break;
-
-                case GlobalVariableSymbol global:
-                    _currentFunction!.Emit(
-                        OpCode.LoadGlobal,
-                        expression.Location,
-                        global.Slot);
-                    break;
-
-                default:
-                    throw new InvalidOperationException(
-                        "未知的变量符号类型。");
-            }
+            EmitLoadVariable(
+                variable,
+                expression.IndirectCaptureDepth,
+                expression.Location);
 
             for (int index = 0;
                  index < expression.Arguments.Count;

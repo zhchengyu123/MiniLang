@@ -18,6 +18,8 @@ namespace MiniLang.Core.Bytecode;
 /// - function_ref：函数索引；
 /// - builtin_ref：内置函数 ID；
 /// - call_indirect：实参数量；
+/// - make_closure：函数索引；
+/// - load_outer/store_outer：父环境深度、槽索引；
 /// - 其余指令：没有操作数，两个字段必须为 0。
 /// </summary>
 public readonly record struct Instruction(

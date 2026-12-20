@@ -160,5 +160,14 @@ public enum OpCode : byte
     BuiltinRef = 0x2E,
 
     /// <summary>通过函数值调用；操作数：实参数量。</summary>
-    CallIndirect = 0x2F
+    CallIndirect = 0x2F,
+
+    /// <summary>创建闭包，捕获当前环境；操作数：函数索引。</summary>
+    MakeClosure = 0x30,
+
+    /// <summary>读取外层变量；操作数：父环境深度、槽索引。</summary>
+    LoadOuter = 0x31,
+
+    /// <summary>写入外层变量；操作数：父环境深度、槽索引。</summary>
+    StoreOuter = 0x32
 }

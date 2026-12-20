@@ -225,6 +225,9 @@ return_void
 | `function_ref` | 函数名 | 压入用户函数值；函数名是模块函数名 |
 | `builtin_ref` | 内置符号名 | 压入内置函数值 |
 | `call_indirect` | 实参数量 | 弹出函数值和实参并调用 |
+| `make_closure` | 函数名 | 创建闭包并捕获当前环境；函数名是模块函数名 |
+| `load_outer` | 父环境深度, 槽索引 | 读取外层环境中的变量；两个操作数均为非负十进制整数 |
+| `store_outer` | 父环境深度, 槽索引 | 写入外层环境中的变量；两个操作数均为非负十进制整数 |
 | `return`、`return_void` | 无 | 函数返回 |
 
 内置符号名与 ID 的完整对应表见 [bytecode.md](bytecode.md)，例如
@@ -240,18 +243,26 @@ return_void
 `array_repeat i32`、`array_new_fixed i32, 2`、`array_repeat_fixed i32, 2`、
 `array_new type, 2`；数组元素值在运行时按元素类型检查。
 
-`function_ref`、`builtin_ref` 和 `call_indirect` 用于一等函数值：
+`function_ref`、`builtin_ref`、`make_closure` 和 `call_indirect` 用于一等
+函数值：
 
 ```text
 function_ref add
 builtin_ref print_i32
+make_closure $fn2
+load_outer 1, 0
+store_outer 1, 0
 call_indirect 2
 ```
 
+`function_ref` 创建不捕获环境的命名用户函数值；`make_closure` 创建闭包，
+捕获执行 `make_closure` 时当前调用帧的环境。`load_outer`/`store_outer`
+的第一个操作数是父环境深度（必须至少为 1），第二个操作数是目标槽索引；
+汇编器只检查数字格式和深度，槽范围、初始化状态和类型由 VM 在运行时检查。
 `call_indirect` 的栈布局是函数值在实参下方；函数值类型、实参数量和实参
 类型由 VM 在运行时检查。模块函数表中的重载内部名（`add$1`、`add$2`）
 和匿名函数内部名（`$fnN`）可以直接出现在 `.func`、`call` 和
-`function_ref` 中。
+`function_ref`/`make_closure` 中。
 
 ## 3. 字面量细节
 
@@ -327,7 +338,9 @@ call_indirect 2
   `array_repeat i32`、`array_new_fixed i32, 2` 和
   `array_repeat_fixed i32, 2` 使用第 2 节的文本形式。
 - 函数类型输出为 `fn(i32, i32) -> i32` 形式；`function_ref` 输出目标函数的
-  模块函数名，`builtin_ref` 输出内置函数符号，`call_indirect` 输出实参数量。
+  模块函数名，`builtin_ref` 输出内置函数符号，`make_closure` 输出目标
+  函数的模块函数名，`load_outer`/`store_outer` 输出数字深度和槽索引，
+  `call_indirect` 输出实参数量。
 
 因此，对于任意合法模块 `M`，`Assemble(Disassemble(M))` 应产生与 `M`
 等价的数据；对于规范文本 `T`，`Disassemble(Assemble(T))` 应等于 `T`。

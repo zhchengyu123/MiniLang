@@ -10,14 +10,15 @@ public enum FunctionValueKind
 
 /// <summary>
 /// 一等函数值的运行时负载：引用一个用户函数或内置函数重载。
-/// 非捕获函数值不保存环境；闭包支持将在后续阶段扩展。
+/// 闭包函数值同时保存创建它的词法环境；命名函数和内置函数不保存环境。
 /// </summary>
 public sealed class FunctionValue : IEquatable<FunctionValue>
 {
     private FunctionValue(
         FunctionValueKind kind,
         int id,
-        TypeRef type)
+        TypeRef type,
+        FunctionEnvironment? environment)
     {
         if (!TypeRefInfo.IsValid(type) || !type.IsFunction)
         {
@@ -29,6 +30,7 @@ public sealed class FunctionValue : IEquatable<FunctionValue>
         Kind = kind;
         Id = id;
         Type = type;
+        Environment = environment;
     }
 
     public FunctionValueKind Kind { get; }
@@ -37,16 +39,24 @@ public sealed class FunctionValue : IEquatable<FunctionValue>
 
     public TypeRef Type { get; }
 
+    /// <summary>闭包捕获的函数环境；命名函数和内置函数为 null。</summary>
+    public FunctionEnvironment? Environment { get; }
+
     public bool IsNull => Kind == FunctionValueKind.Null;
 
     public static FunctionValue Null(TypeRef type)
     {
-        return new FunctionValue(FunctionValueKind.Null, 0, type);
+        return new FunctionValue(
+            FunctionValueKind.Null,
+            0,
+            type,
+            environment: null);
     }
 
     public static FunctionValue UserFunction(
         int functionId,
-        TypeRef type)
+        TypeRef type,
+        FunctionEnvironment? environment = null)
     {
         if (functionId < 0)
         {
@@ -57,7 +67,8 @@ public sealed class FunctionValue : IEquatable<FunctionValue>
         return new FunctionValue(
             FunctionValueKind.UserFunction,
             functionId,
-            type);
+            type,
+            environment);
     }
 
     public static FunctionValue Builtin(
@@ -73,7 +84,8 @@ public sealed class FunctionValue : IEquatable<FunctionValue>
         return new FunctionValue(
             FunctionValueKind.Builtin,
             builtinId,
-            type);
+            type,
+            environment: null);
     }
 
     public bool Equals(FunctionValue? other)
@@ -81,7 +93,8 @@ public sealed class FunctionValue : IEquatable<FunctionValue>
         return other is not null &&
                Kind == other.Kind &&
                Id == other.Id &&
-               Type == other.Type;
+               Type == other.Type &&
+               ReferenceEquals(Environment, other.Environment);
     }
 
     public override bool Equals(object? obj)
@@ -91,7 +104,7 @@ public sealed class FunctionValue : IEquatable<FunctionValue>
 
     public override int GetHashCode()
     {
-        return HashCode.Combine(Kind, Id, Type);
+        return HashCode.Combine(Kind, Id, Type, Environment);
     }
 
     public override string ToString()

@@ -46,7 +46,8 @@ internal sealed class AssemblyInstruction
         string? symbolName = null,
         int symbolColumn = 0,
         int argumentCount = 0,
-        int argumentCountColumn = 0)
+        int argumentCountColumn = 0,
+        int? firstNumber = null)
     {
         Code = code;
         Line = line;
@@ -54,6 +55,7 @@ internal sealed class AssemblyInstruction
         SymbolColumn = symbolColumn;
         ArgumentCount = argumentCount;
         ArgumentCountColumn = argumentCountColumn;
+        FirstNumber = firstNumber;
     }
 
     public OpCode Code { get; }
@@ -67,6 +69,8 @@ internal sealed class AssemblyInstruction
     public int ArgumentCount { get; }
 
     public int ArgumentCountColumn { get; }
+
+    public int? FirstNumber { get; }
 }
 
 internal sealed class AssemblyFunction

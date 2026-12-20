@@ -52,6 +52,10 @@ public sealed class ExamplesTests
         (
             "functions.ml",
             "5\n4.0\n5\n14\n9\n9\nfn(i32, i32) -> i32\n"
+        ),
+        (
+            "closures.ml",
+            "1\n2\n15\n3\n7\n"
         )
     ];
 

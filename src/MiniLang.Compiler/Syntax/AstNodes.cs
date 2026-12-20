@@ -335,6 +335,8 @@ internal sealed class AssignmentStatement : Statement
     public Expression Value { get; }
 
     public VariableSymbol? Target { get; set; }
+
+    public int CaptureDepth { get; set; }
 }
 
 internal sealed class IndexAssignmentStatement : Statement
@@ -463,6 +465,8 @@ internal sealed class IdentifierExpression : Expression
 
     public VariableSymbol? Symbol { get; set; }
 
+    public int CaptureDepth { get; set; }
+
     public FunctionSymbol? UserFunction { get; set; }
 
     public BuiltinDescriptor? Builtin { get; set; }
@@ -566,6 +570,8 @@ internal sealed class CallExpression : Expression
     public ArrayIntrinsic? Intrinsic { get; set; }
 
     public VariableSymbol? IndirectVariable { get; set; }
+
+    public int IndirectCaptureDepth { get; set; }
 }
 
 internal sealed class FunctionLiteralExpression : Expression

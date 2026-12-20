@@ -69,6 +69,7 @@ minilang run examples/arrays.ml --max-array-length 100
 minilang run examples/fixed_arrays.ml
 minilang run examples/type_values.ml
 minilang run examples/functions.ml
+minilang run examples/closures.ml
 ```
 
 ### 2.2 `check`

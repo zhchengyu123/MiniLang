@@ -303,6 +303,56 @@ public sealed class CoreTypesTests
     }
 
     [Fact]
+    public void FunctionEnvironment_SupportsSharedMutableSlotsAndParentChain()
+    {
+        var parent = new FunctionEnvironment(
+            parent: null,
+            new[] { TypeRef.I32 },
+            new[] { "value" });
+        var child = new FunctionEnvironment(
+            parent,
+            new[] { TypeRef.I32 },
+            new[] { "count" });
+
+        parent.SetValue(0, Value.FromInt(10));
+        child.SetValue(0, Value.FromInt(20));
+
+        Assert.Same(parent, child.Parent);
+        Assert.Equal(1, parent.SlotCount);
+        Assert.True(parent.IsInitialized(0));
+        Assert.Equal(TypeRef.I32, parent.GetSlotType(0));
+        Assert.Equal("value", parent.GetSlotName(0));
+        Assert.Equal(
+            new System.Numerics.BigInteger(10),
+            parent.GetValue(0).AsInteger());
+        Assert.Equal(
+            new System.Numerics.BigInteger(20),
+            child.GetValue(0).AsInteger());
+        Assert.Throws<ArgumentOutOfRangeException>(
+            () => child.GetValue(1));
+
+        TypeRef functionType = TypeRef.FunctionTypeOf(
+            Array.Empty<TypeRef>(),
+            TypeRef.I32);
+        FunctionValue first = FunctionValue.UserFunction(
+            4,
+            functionType,
+            parent);
+        FunctionValue sameEnvironment = FunctionValue.UserFunction(
+            4,
+            functionType,
+            parent);
+        FunctionValue otherEnvironment = FunctionValue.UserFunction(
+            4,
+            functionType,
+            child);
+
+        Assert.Equal(first, sameEnvironment);
+        Assert.NotEqual(first, otherEnvironment);
+        Assert.Same(parent, first.Environment);
+    }
+
+    [Fact]
     public void TypeRef_StructuralFunctionTypes()
     {
         TypeRef functionType = TypeRef.FunctionTypeOf(
@@ -432,7 +482,7 @@ public sealed class CoreTypesTests
     [Fact]
     public void OpCodeInfo_MapsMnemonicsAndOperandCounts()
     {
-        Assert.Equal(48, OpCodeInfo.All.Count);
+        Assert.Equal(51, OpCodeInfo.All.Count);
         Assert.Equal((byte)0x00, (byte)OpCode.Push);
         Assert.Equal((byte)0x0E, (byte)OpCode.Pow);
         Assert.Equal((byte)0x16, (byte)OpCode.IntToReal);
@@ -447,6 +497,9 @@ public sealed class CoreTypesTests
         Assert.Equal((byte)0x2D, (byte)OpCode.FunctionRef);
         Assert.Equal((byte)0x2E, (byte)OpCode.BuiltinRef);
         Assert.Equal((byte)0x2F, (byte)OpCode.CallIndirect);
+        Assert.Equal((byte)0x30, (byte)OpCode.MakeClosure);
+        Assert.Equal((byte)0x31, (byte)OpCode.LoadOuter);
+        Assert.Equal((byte)0x32, (byte)OpCode.StoreOuter);
 
         Assert.Equal(1, OpCodeInfo.OperandCount(OpCode.Push));
         Assert.Equal(0, OpCodeInfo.OperandCount(OpCode.Add));
@@ -469,6 +522,12 @@ public sealed class CoreTypesTests
         Assert.Equal("function_ref", OpCodeInfo.GetMnemonic(OpCode.FunctionRef));
         Assert.Equal("builtin_ref", OpCodeInfo.GetMnemonic(OpCode.BuiltinRef));
         Assert.Equal("call_indirect", OpCodeInfo.GetMnemonic(OpCode.CallIndirect));
+        Assert.Equal(1, OpCodeInfo.OperandCount(OpCode.MakeClosure));
+        Assert.Equal(2, OpCodeInfo.OperandCount(OpCode.LoadOuter));
+        Assert.Equal(2, OpCodeInfo.OperandCount(OpCode.StoreOuter));
+        Assert.Equal("make_closure", OpCodeInfo.GetMnemonic(OpCode.MakeClosure));
+        Assert.Equal("load_outer", OpCodeInfo.GetMnemonic(OpCode.LoadOuter));
+        Assert.Equal("store_outer", OpCodeInfo.GetMnemonic(OpCode.StoreOuter));
 
         Assert.True(OpCodeInfo.TryParseMnemonic("jump_if_false", out OpCode jump));
         Assert.Equal(OpCode.JumpIfFalse, jump);

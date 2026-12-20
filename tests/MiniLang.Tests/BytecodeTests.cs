@@ -698,6 +698,7 @@ public sealed class BytecodeTests
                         OpCode.BuiltinRef,
                         (int)BuiltinId.PrintI32),
                     new Instruction(OpCode.CallIndirect, 0),
+                    new Instruction(OpCode.MakeClosure, 0),
                     new Instruction(OpCode.ReturnVoid))
             });
 
@@ -747,6 +748,36 @@ public sealed class BytecodeTests
 
         Assert.Throws<BytecodeValidationException>(
             () => ModuleValidator.Validate(negativeArgumentCount));
+
+        var invalidClosure = new BytecodeModule(
+            50,
+            0,
+            Array.Empty<Value>(),
+            Array.Empty<GlobalInfo>(),
+            new[]
+            {
+                Entry(
+                    new Instruction(OpCode.MakeClosure, 1),
+                    new Instruction(OpCode.ReturnVoid))
+            });
+
+        Assert.Throws<BytecodeValidationException>(
+            () => ModuleValidator.Validate(invalidClosure));
+
+        var invalidOuterDepth = new BytecodeModule(
+            50,
+            0,
+            Array.Empty<Value>(),
+            Array.Empty<GlobalInfo>(),
+            new[]
+            {
+                Entry(
+                    new Instruction(OpCode.LoadOuter, 0, 0),
+                    new Instruction(OpCode.ReturnVoid))
+            });
+
+        Assert.Throws<BytecodeValidationException>(
+            () => ModuleValidator.Validate(invalidOuterDepth));
     }
 
     private static FunctionInfo Entry(params Instruction[] instructions)
