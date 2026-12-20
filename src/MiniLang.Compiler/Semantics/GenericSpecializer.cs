@@ -112,6 +112,16 @@ internal static class GenericSpecializer
                     typeArguments));
         }
 
+        if (type.IsResult)
+        {
+            TypeRef argument =
+                type.ResultTypeArgument ??
+                throw new InvalidOperationException(
+                    "Result 类型缺少类型实参。");
+            return TypeRef.ResultOf(
+                Substitute(argument, typeArguments));
+        }
+
         return type;
     }
 
@@ -230,6 +240,13 @@ internal static class GenericSpecializer
                         expressionStatement.Expression,
                         typeArguments)),
 
+            DeferStatement deferStatement =>
+                new DeferStatement(
+                    deferStatement.Location,
+                    (CallExpression)CloneExpression(
+                        deferStatement.Call,
+                        typeArguments)),
+
             _ => throw new InvalidOperationException(
                 "未知的语句节点。")
         };
@@ -275,6 +292,9 @@ internal static class GenericSpecializer
                 {
                     Qualifier = identifier.Qualifier
                 },
+
+            NoPanicExpression noPanic =>
+                new NoPanicExpression(noPanic.Location),
 
             UnaryExpression unary => new UnaryExpression(
                 unary.Location,

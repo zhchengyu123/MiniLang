@@ -120,6 +120,26 @@ internal static class AssemblyLineTokenizer
                 continue;
             }
 
+            if (current == '<')
+            {
+                tokens.Add(new AssemblyToken(
+                    AssemblyTokenKind.Less,
+                    "<",
+                    column));
+                position++;
+                continue;
+            }
+
+            if (current == '>')
+            {
+                tokens.Add(new AssemblyToken(
+                    AssemblyTokenKind.Greater,
+                    ">",
+                    column));
+                position++;
+                continue;
+            }
+
             if (current == '-' &&
                 position + 1 < line.Length &&
                 line[position + 1] == '>')

@@ -23,6 +23,8 @@ dotnet run --project src/MiniLang.Cli -- run examples/closures.ml
 dotnet run --project src/MiniLang.Cli -- run examples/function_arrays.ml
 dotnet run --project src/MiniLang.Cli -- run examples/modules/main.ml
 dotnet run --project src/MiniLang.Cli -- run examples/generics.ml
+dotnet run --project src/MiniLang.Cli -- run examples/result.ml
+dotnet run --project src/MiniLang.Cli -- run examples/exceptions.ml
 ```
 
 `hello.ml` 输出：
@@ -193,6 +195,42 @@ hello
 
 `generics.ml` 演示泛型函数的类型推导、数组/函数类型参数、返回类型推导、
 闭包实例化和函数值实例化。
+
+`result.ml` 输出：
+
+```text
+true
+5
+true
+division by zero
+-1
+true
+true
+5
+i32
+```
+
+`result.ml` 演示 `Result<T>`/`error` 的 `ok`、`err`、`isOk`、`isErr`、
+`unwrap`、`unwrapError`、`errorMessage`，以及 Result 数组、泛型
+`unwrapOr` 和嵌套 `Result`。
+
+`exceptions.ml` 输出：
+
+```text
+true
+panicValue
+true
+before panic
+recovered
+defer one
+after
+cleanup
+5
+```
+
+`exceptions.ml` 演示 `defer` 的后进先出顺序、`panic` 展开、`recover` 只在
+延迟函数中直接调用时生效、`panicValue`/`noPanic` 比较，以及泛型函数中的
+`defer`。
 
 汇编示例：
 

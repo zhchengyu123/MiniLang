@@ -395,6 +395,20 @@ internal sealed class ExpressionStatement : Statement
     public Expression Expression { get; }
 }
 
+internal sealed class DeferStatement : Statement
+{
+    public DeferStatement(
+        SourceLocation location,
+        CallExpression call)
+        : base(location)
+    {
+        ArgumentNullException.ThrowIfNull(call);
+        Call = call;
+    }
+
+    public CallExpression Call { get; }
+}
+
 internal abstract class Expression : AstNode
 {
     protected Expression(SourceLocation location)
@@ -500,6 +514,14 @@ internal sealed class IdentifierExpression : Expression
     public BuiltinDescriptor? Builtin { get; set; }
 }
 
+internal sealed class NoPanicExpression : Expression
+{
+    public NoPanicExpression(SourceLocation location)
+        : base(location)
+    {
+    }
+}
+
 internal sealed class UnaryExpression : Expression
 {
     public UnaryExpression(
@@ -600,6 +622,10 @@ internal sealed class CallExpression : Expression
     public BuiltinDescriptor? Builtin { get; set; }
 
     public ArrayIntrinsic? Intrinsic { get; set; }
+
+    public ResultIntrinsic? ResultIntrinsic { get; set; }
+
+    public ExceptionIntrinsic? ExceptionIntrinsic { get; set; }
 
     public VariableSymbol? IndirectVariable { get; set; }
 

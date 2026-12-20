@@ -68,7 +68,18 @@ public static class OpCodeInfo
         new(OpCode.ArrayNewTyped, "array_new_type", 2),
         new(OpCode.ArrayRepeatTyped, "array_repeat_type", 1),
         new(OpCode.ArrayNewFixedTyped, "array_new_fixed_type", 2),
-        new(OpCode.ArrayRepeatFixedTyped, "array_repeat_fixed_type", 2)
+        new(OpCode.ArrayRepeatFixedTyped, "array_repeat_fixed_type", 2),
+        new(OpCode.ResultOk, "result_ok", 0),
+        new(OpCode.ResultErr, "result_err", 1),
+        new(OpCode.ResultIsOk, "result_is_ok", 0),
+        new(OpCode.ResultIsErr, "result_is_err", 0),
+        new(OpCode.ResultUnwrap, "result_unwrap", 0),
+        new(OpCode.ResultUnwrapError, "result_unwrap_error", 0),
+        new(OpCode.ErrorMessage, "error_message", 0),
+        new(OpCode.Defer, "defer", 1),
+        new(OpCode.Panic, "panic", 0),
+        new(OpCode.Recover, "recover", 0),
+        new(OpCode.NoPanic, "no_panic", 0)
     ];
 
     private static readonly IReadOnlyList<OpCodeDefinition> DefinitionList =

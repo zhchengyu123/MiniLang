@@ -17,6 +17,8 @@ internal enum AssemblyTokenKind
     Semicolon,
     Equals,
     Arrow,
+    Less,
+    Greater,
     EndOfLine
 }
 

@@ -814,7 +814,8 @@ internal sealed partial class AssemblyParser
                 argumentCountColumn: slotToken.Column,
                 firstNumber: depth);
         }
-        else if (code == OpCode.CallIndirect)
+        else if (code == OpCode.CallIndirect ||
+                 code == OpCode.Defer)
         {
             int index = 1;
             AssemblyToken argumentToken = Expect(
@@ -822,11 +823,13 @@ internal sealed partial class AssemblyParser
                 ref index,
                 AssemblyTokenKind.Number,
                 lineNumber,
-                "call_indirect 需要非负整数实参数量。");
+                OpCodeInfo.GetMnemonic(code) +
+                " 需要非负整数实参数量。");
             int argumentCount = ParseNonNegativeInt(
                 argumentToken,
                 lineNumber,
-                "call_indirect 需要非负整数实参数量。");
+                OpCodeInfo.GetMnemonic(code) +
+                " 需要非负整数实参数量。");
             EnsureEndOfLine(tokens, index, lineNumber);
             instruction = new AssemblyInstruction(
                 code,
@@ -1152,6 +1155,11 @@ internal sealed partial class AssemblyParser
                     instruction.Code,
                     instruction.ArgumentCount);
 
+            case OpCode.Defer:
+                return new Instruction(
+                    instruction.Code,
+                    instruction.ArgumentCount);
+
             case OpCode.MakeClosure:
                 return new Instruction(
                     instruction.Code,
@@ -1225,6 +1233,11 @@ internal sealed partial class AssemblyParser
                     ResolveArrayElementTypeConstant(instruction),
                     instruction.ArgumentCount);
 
+            case OpCode.ResultErr:
+                return new Instruction(
+                    instruction.Code,
+                    ResolveResultTypeConstant(instruction));
+
             default:
                 return new Instruction(instruction.Code);
         }
@@ -1275,6 +1288,25 @@ internal sealed partial class AssemblyParser
                 instruction.Line,
                 instruction.SymbolColumn,
                 "数组创建指令的类型常量不是有效的非数组元素类型。");
+        }
+
+        return index;
+    }
+
+    private int ResolveResultTypeConstant(
+        AssemblyInstruction instruction)
+    {
+        int index = ResolveConstant(instruction);
+        Value descriptor = _constants[index].Value;
+
+        if (!descriptor.IsType ||
+            !descriptor.AsType().IsResult)
+        {
+            throw Error(
+                instruction.Line,
+                instruction.SymbolColumn,
+                "Result 指令需要 Result 类型常量，实际为 '" +
+                instruction.SymbolName + "'。");
         }
 
         return index;
@@ -1416,6 +1448,40 @@ internal sealed partial class AssemblyParser
                 context);
         }
 
+        if (token.Kind == AssemblyTokenKind.Identifier &&
+            token.Text == "Result")
+        {
+            TypeRef resultType = ParseResultType(
+                tokens,
+                ref index,
+                lineNumber,
+                context);
+
+            if (TokenAt(tokens, index).Kind ==
+                AssemblyTokenKind.LeftBracket)
+            {
+                index++;
+                Expect(
+                    tokens,
+                    ref index,
+                    AssemblyTokenKind.RightBracket,
+                    lineNumber,
+                    "数组类型需要 '[]'。");
+                resultType = TypeRef.DynamicArrayOf(resultType);
+
+                if (TokenAt(tokens, index).Kind ==
+                    AssemblyTokenKind.LeftBracket)
+                {
+                    throw Error(
+                        lineNumber,
+                        TokenAt(tokens, index).Column,
+                        "暂不支持嵌套数组类型。");
+                }
+            }
+
+            return resultType;
+        }
+
         if (token.Kind == AssemblyTokenKind.LeftParen)
         {
             TypeRef functionType = ParseParenthesizedFunctionType(
@@ -1457,6 +1523,15 @@ internal sealed partial class AssemblyParser
             if (elementToken.Kind == AssemblyTokenKind.LeftParen)
             {
                 elementType = ParseParenthesizedFunctionType(
+                    tokens,
+                    ref index,
+                    lineNumber,
+                    context);
+            }
+            else if (elementToken.Kind == AssemblyTokenKind.Identifier &&
+                     elementToken.Text == "Result")
+            {
+                elementType = ParseResultType(
                     tokens,
                     ref index,
                     lineNumber,
@@ -1619,6 +1694,60 @@ internal sealed partial class AssemblyParser
             lineNumber,
             "函数类型数组需要 ')'。");
         return functionType;
+    }
+
+    private TypeRef ParseResultType(
+        IReadOnlyList<AssemblyToken> tokens,
+        ref int index,
+        int lineNumber,
+        string context)
+    {
+        AssemblyToken token = TokenAt(tokens, index);
+
+        if (token.Kind != AssemblyTokenKind.Identifier ||
+            token.Text != "Result")
+        {
+            throw Error(
+                lineNumber,
+                token.Column,
+                context + "类型无效：缺少 Result。");
+        }
+
+        index++;
+
+        Expect(
+            tokens,
+            ref index,
+            AssemblyTokenKind.Less,
+            lineNumber,
+            "Result 类型需要类型实参。");
+
+        TypeRef argumentType = ParseType(
+            tokens,
+            ref index,
+            lineNumber,
+            allowVoid: false,
+            context,
+            "Result 类型需要类型实参。");
+
+        Expect(
+            tokens,
+            ref index,
+            AssemblyTokenKind.Greater,
+            lineNumber,
+            "Result 类型需要 '>'。");
+
+        try
+        {
+            return TypeRef.ResultOf(argumentType);
+        }
+        catch (ArgumentException exception)
+        {
+            throw Error(
+                lineNumber,
+                token.Column,
+                "Result 类型实参无效：" + exception.Message);
+        }
     }
 
     private TypeRef ParseFunctionType(

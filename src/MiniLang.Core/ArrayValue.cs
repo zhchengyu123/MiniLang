@@ -161,6 +161,17 @@ public sealed class ArrayValue
             case TypeKind.Function:
                 return Value.FromFunction(FunctionValue.Null(type));
 
+            case TypeKind.Error:
+                return Value.FromError(string.Empty);
+
+            case TypeKind.Result:
+                return Value.FromResult(ResultValue.ErrorOf(
+                    type,
+                    Value.FromError(string.Empty)));
+
+            case TypeKind.PanicValue:
+                return Value.FromPanic(PanicValue.NoPanic);
+
             case TypeKind.Array:
                 return Value.FromArray(new ArrayValue(type));
 

@@ -24,12 +24,15 @@ internal sealed class Lexer
             ["while"] = TokenKind.While,
             ["for"] = TokenKind.For,
             ["return"] = TokenKind.Return,
+            ["defer"] = TokenKind.Defer,
+            ["noPanic"] = TokenKind.NoPanic,
             ["break"] = TokenKind.Break,
             ["continue"] = TokenKind.Continue,
             ["true"] = TokenKind.True,
             ["false"] = TokenKind.False,
             ["typeof"] = TokenKind.TypeOf,
             ["import"] = TokenKind.Import,
+            ["Result"] = TokenKind.ResultType,
         };
 
     private readonly string _source;

@@ -53,12 +53,10 @@ public static class ModuleValidator
                     "常量 " + index + " 不能是数组。");
             }
 
-            if (!TypeRefInfo.IsValid(value.Type) ||
-                !TypeRefInfo.IsValueType(value.Type) ||
-                TypeRefInfo.ContainsTypeParameter(value.Type))
+            if (!TypeRefInfo.IsConstantType(value.Type))
             {
                 throw Fail(
-                    "常量 " + index + " 必须是值类型。");
+                    "常量 " + index + " 的类型不能用于常量池。");
             }
 
             if (value.Type == TypeRef.Real)
@@ -480,6 +478,30 @@ public static class ModuleValidator
                         "函数 '" + function.Name + "' 的第 " +
                         instructionIndex +
                         " 条数组创建指令的元素类型无效。");
+                }
+
+                break;
+
+            case OpCode.ResultErr:
+                CheckIndex(
+                    instruction.Operand1,
+                    module.Constants.Count,
+                    "Result 类型常量",
+                    function,
+                    instructionIndex);
+
+                Value resultTypeConstant =
+                    module.Constants[instruction.Operand1];
+
+                if (!resultTypeConstant.IsType ||
+                    !resultTypeConstant.AsType().IsResult ||
+                    TypeRefInfo.ContainsTypeParameter(
+                        resultTypeConstant.AsType()))
+                {
+                    throw Fail(
+                        "函数 '" + function.Name + "' 的第 " +
+                        instructionIndex +
+                        " 条 result_err 指令需要使用 Result 类型常量。");
                 }
 
                 break;

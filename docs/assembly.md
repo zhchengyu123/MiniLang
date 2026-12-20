@@ -79,11 +79,16 @@
 .const metaType: type = type
 .const voidType: type = void
 .const callbackType: type = fn(i32, i32) -> i32
+.const resultType: type = Result<i32>
 ```
 
 每个 `.const` 向常量池追加一个条目，**不进行去重**。常量名只在汇编文本中
 使用，不写入模块；反汇编时会按池顺序重新命名为 `c0`、`c1` 等。常量名在
 常量命名空间中唯一。
+
+`Result<T>`、`error` 和 `panicValue` 只能以类型值常量的形式出现（例如
+`.const resultType: type = Result<i32>`）；它们对应的运行时值不能直接写成
+常量池常量。
 
 类型与字面量：
 
@@ -99,16 +104,19 @@
 - `bool`：`true` 或 `false`；
 - `string`：双引号字符串，支持 `\"`、`\\`、`\n`、`\r`、`\t`、`\uXXXX`。
 - `type`：一个类型名或类型语法，例如 `i32`、`i32[]`、`[i32; 2]`、
-  `fn(i32) -> i32`、`(fn(i32) -> i32)[]`、`type`；
-  类型值可以表示 `void`、数组、函数类型和 `type` 自身。
+  `fn(i32) -> i32`、`(fn(i32) -> i32)[]`、`Result<i32>`、`type`；
+  类型值可以表示 `void`、数组、函数类型、`Result<T>`、`error`、
+  `panicValue` 和 `type` 自身。
 
 数组类型记作 `T[]`（可变长度）或 `[T; N]`（固定长度，例如 `[i32; 2]`）；
 函数类型作为数组元素时必须写作 `(fn(...) -> ...)[]` 或
-`[(fn(...) -> ...); N]`。数组本身是运行时值，不能用于 `.const`；类型值
-常量可以表示数组和函数类型。
+`[(fn(...) -> ...); N]`；`Result<T>` 数组写作 `Result<T>[]` 或
+`[Result<T>; N]`。数组本身是运行时值，不能用于 `.const`；类型值常量可以
+表示数组、函数类型、`Result<T>`、`error` 和 `panicValue`。
 可变长度数组由 `array_new` /
 `array_repeat` 创建，固定长度数组由 `array_new_fixed` /
-`array_repeat_fixed` 创建（仅标量元素类型）；函数元素数组使用
+`array_repeat_fixed` 创建（仅标量元素类型）；函数元素数组和 `Result<T>`
+元素数组使用
 `array_new_type` / `array_repeat_type` / `array_new_fixed_type` /
 `array_repeat_fixed_type`，第一个操作数是 `.const` 中表示元素类型的
 `type` 值常量。嵌套数组类型尚未开放。
@@ -134,7 +142,8 @@ push c0
 按声明顺序建立全局槽。全局变量名必须唯一，类型必须是任意值类型
 （不能是 `void`，可以是数组、函数类型或 `type`）；全局变量没有初始值，运行时由
 `init_global` 初始化。导入模块的全局变量使用 `模块名$变量名` 形式的
-内部名，入口模块全局变量保持原名。
+  内部名，入口模块全局变量保持原名。类型可以是 `Result<T>`、`error` 或
+  `panicValue`。
 
 ### 1.6 `.func` / `.local` / `.endfunc`
 
@@ -152,7 +161,8 @@ push c0
 - 返回类型可以是 `void`；参数和局部变量类型不能是 `void`。
 - 参数、局部变量和返回类型可以是数组类型，例如 `values: i32[]`；
   也支持固定长度数组，例如 `values: [i32; 2]`；数组元素可以是标量类型
-  或括号包裹的函数类型，例如 `(fn(i32) -> i32)[]`，当前不支持嵌套数组。
+  、`Result<T>` 或括号包裹的函数类型，例如 `(fn(i32) -> i32)[]`、
+  `Result<i32>[]`，当前不支持嵌套数组。
 - 参数和返回类型也可以是函数类型，例如
   `.func apply(callback: fn(i32, i32) -> i32) -> void`；函数类型参数不能是
   `void`。
@@ -224,7 +234,7 @@ return_void
 | `add`、`sub`、`mul`、`div`、`mod`、`neg`、`pow` | 无 | 数值运算 |
 | `eq`、`ne`、`lt`、`le`、`gt`、`ge` | 无 | 比较 |
 | `not`、`i2r` | 无 | 布尔非、int 转 real |
-| `convert` | 类型名 | 显式类型转换，例如 `convert i32`、`convert char` |
+| `convert` | 类型名 | 显式类型转换，例如 `convert i32`、`convert char`、`convert error` |
 | `array_new` | 元素类型名, 元素数量 | 创建可变长度数组；先按顺序压入元素，再执行指令 |
 | `array_repeat` | 元素类型名 | 创建重复元素数组；先压入元素，再压入重复数量 |
 | `array_new_fixed` | 元素类型名, 固定长度 | 创建固定长度数组；先按顺序压入元素，再执行指令 |
@@ -240,6 +250,12 @@ return_void
 | `function_ref` | 函数名 | 压入用户函数值；函数名是模块函数名 |
 | `builtin_ref` | 内置符号名 | 压入内置函数值 |
 | `call_indirect` | 实参数量 | 弹出函数值和实参并调用 |
+| `defer` | 实参数量 | 弹出函数值和实参，注册到当前调用帧的延迟列表 |
+| `panic` | 无 | 弹出 string 并触发语言级 panic |
+| `recover`、`no_panic` | 无 | 压入 panicValue 或 noPanic |
+| `result_ok` | 无 | 把栈顶值包装为 Result.Ok |
+| `result_err` | Result 类型常量名 | 把栈顶 error 包装为 Result.Err |
+| `result_is_ok`、`result_is_err`、`result_unwrap`、`result_unwrap_error`、`error_message` | 无 | Result/error 操作 |
 | `make_closure` | 函数名 | 创建闭包并捕获当前环境；函数名是模块函数名 |
 | `load_outer` | 父环境深度, 槽索引 | 读取外层环境中的变量；两个操作数均为非负十进制整数 |
 | `store_outer` | 父环境深度, 槽索引 | 写入外层环境中的变量；两个操作数均为非负十进制整数 |
@@ -255,9 +271,11 @@ return_void
 不匹配的 `.mlasm` 仍能汇编成功，但执行时会报告运行时错误。
 
 `array_new`/`array_repeat`/`array_new_fixed`/`array_repeat_fixed` 的元素
-类型操作数只接受标量类型名（包括 `type`），例如 `array_new i32, 2`、
+类型操作数只接受标量类型名（包括 `type`、`error`、`panicValue`），例如
+`array_new i32, 2`、
 `array_repeat i32`、`array_new_fixed i32, 2`、`array_repeat_fixed i32, 2`、
-`array_new type, 2`。函数元素数组使用 `array_new_type` 等指令，其第一个
+`array_new type, 2`。函数元素数组和 `Result<T>` 数组使用
+`array_new_type` 等指令，其第一个
 操作数是 `.const` 中表示元素类型的 `type` 值常量名，例如：
 
 ```text
@@ -268,7 +286,8 @@ array_new_fixed_type functionType, 2
 array_repeat_fixed_type functionType, 2
 ```
 
-数组元素值在运行时按元素类型检查；函数数组的元素使用函数值引用相等。
+数组元素值在运行时按元素类型检查；函数数组的元素使用函数值引用相等，
+Result 数组按状态和负载比较。
 
 `function_ref`、`builtin_ref`、`make_closure` 和 `call_indirect` 用于一等
 函数值：
@@ -290,6 +309,14 @@ call_indirect 2
 类型由 VM 在运行时检查。模块函数表中的重载内部名（`add$1`、`add$2`）
 和匿名函数内部名（`$fnN`）可以直接出现在 `.func`、`call` 和
 `function_ref`/`make_closure` 中。
+
+`defer N` 的栈布局是函数值在实参之前，执行后把函数值和 N 个实参登记到
+当前调用帧的延迟列表；`panic` 需要一个 string 栈值，`recover` 和
+`no_panic` 各压入一个 `panicValue`。这些指令的运行时展开、恢复和默认
+返回值语义与 [language.md](language.md) 5.9 节及
+[bytecode.md](bytecode.md) 的操作码说明一致。`result_err` 的唯一操作数是
+`.const` 中表示 `Result<T>` 的 `type` 值常量名；其余 `result_*`/`error_*`
+指令没有操作数。
 
 ## 3. 字面量细节
 

@@ -37,11 +37,32 @@ internal sealed class Binder
             ["indexOf"] = ArrayIntrinsic.IndexOf
         };
 
+    private static readonly Dictionary<string, ResultIntrinsic>
+        ResultIntrinsicsByName = new(StringComparer.Ordinal)
+        {
+            ["ok"] = ResultIntrinsic.Ok,
+            ["err"] = ResultIntrinsic.Err,
+            ["isOk"] = ResultIntrinsic.IsOk,
+            ["isErr"] = ResultIntrinsic.IsErr,
+            ["unwrap"] = ResultIntrinsic.Unwrap,
+            ["unwrapError"] = ResultIntrinsic.UnwrapError,
+            ["errorMessage"] = ResultIntrinsic.ErrorMessage
+        };
+
+    private static readonly Dictionary<string, ExceptionIntrinsic>
+        ExceptionIntrinsicsByName = new(StringComparer.Ordinal)
+        {
+            ["panic"] = ExceptionIntrinsic.Panic,
+            ["recover"] = ExceptionIntrinsic.Recover
+        };
+
     private static readonly HashSet<string> ReservedNames =
         new(
             BuiltinCatalog.All
                 .Select(item => item.SourceName)
-                .Concat(ArrayIntrinsicsByName.Keys),
+                .Concat(ArrayIntrinsicsByName.Keys)
+                .Concat(ResultIntrinsicsByName.Keys)
+                .Concat(ExceptionIntrinsicsByName.Keys),
             StringComparer.Ordinal);
 
     private readonly SourceModule _entryModule;
@@ -573,6 +594,14 @@ internal sealed class Binder
             CollectTypeParameterNames(
                 type.FunctionType.ReturnType,
                 names);
+            return;
+        }
+
+        if (type.IsResult && type.ResultTypeArgument is not null)
+        {
+            CollectTypeParameterNames(
+                type.ResultTypeArgument,
+                names);
         }
     }
 
@@ -1052,6 +1081,10 @@ internal sealed class Binder
                 BindExpression(expressionStatement.Expression);
                 break;
 
+            case DeferStatement deferStatement:
+                BindDeferStatement(deferStatement);
+                break;
+
             default:
                 throw new InvalidOperationException(
                     "未知的语句节点。");
@@ -1333,6 +1366,7 @@ internal sealed class Binder
             CallExpression call => BindCallExpression(
                 call,
                 expectedType),
+            NoPanicExpression => TypeRef.PanicValue,
             ArrayLiteralExpression array =>
                 BindArrayLiteral(array, expectedType),
             ArrayRepeatExpression repeat =>
@@ -1861,6 +1895,22 @@ internal sealed class Binder
                 "' 不能作为值使用。");
         }
 
+        if (ExceptionIntrinsicsByName.ContainsKey(expression.Name))
+        {
+            throw Error(
+                expression.Location,
+                "异常内建函数 '" + expression.Name +
+                "' 不能作为值使用。");
+        }
+
+        if (ResultIntrinsicsByName.ContainsKey(expression.Name))
+        {
+            throw Error(
+                expression.Location,
+                "Result 内建函数 '" + expression.Name +
+                "' 不能作为值使用。");
+        }
+
         throw Error(
             expression.Location,
             "未定义的变量 '" + expression.Name + "'。");
@@ -2215,6 +2265,25 @@ internal sealed class Binder
                 expression,
                 intrinsic,
                 intrinsicArgumentTypes);
+        }
+
+        if (ExceptionIntrinsicsByName.TryGetValue(
+                expression.Name,
+                out ExceptionIntrinsic exceptionIntrinsic))
+        {
+            return BindExceptionIntrinsic(
+                expression,
+                exceptionIntrinsic);
+        }
+
+        if (ResultIntrinsicsByName.TryGetValue(
+                expression.Name,
+                out ResultIntrinsic resultIntrinsic))
+        {
+            return BindResultIntrinsic(
+                expression,
+                resultIntrinsic,
+                expectedType);
         }
 
         if (TryGetVisibleFunctions(
@@ -2747,6 +2816,25 @@ internal sealed class Binder
                 out failure);
         }
 
+        if (pattern.IsResult)
+        {
+            if (!actual.IsResult ||
+                pattern.ResultTypeArgument is null ||
+                actual.ResultTypeArgument is null)
+            {
+                failure = "需要 Result 类型 " + TypeName(pattern) +
+                    "，实际为 " + TypeName(actual) + "。";
+                return false;
+            }
+
+            return TryUnifyTypePattern(
+                pattern.ResultTypeArgument,
+                actual.ResultTypeArgument,
+                bindings,
+                allowConversion: false,
+                out failure);
+        }
+
         return true;
     }
 
@@ -3132,6 +3220,186 @@ internal sealed class Binder
 
         expression.Intrinsic = intrinsic;
         return resultType;
+    }
+
+    private TypeRef BindResultIntrinsic(
+        CallExpression expression,
+        ResultIntrinsic intrinsic,
+        TypeRef? expectedType)
+    {
+        RequireIntrinsicArity(expression, 1);
+
+        TypeRef? argumentExpectedType = null;
+
+        if (intrinsic == ResultIntrinsic.Err)
+        {
+            if (expectedType is null || !expectedType.IsResult)
+            {
+                throw Error(
+                    expression.Location,
+                    "函数 'err' 需要目标 Result<T> 类型来推导类型实参。");
+            }
+
+            argumentExpectedType = TypeRef.Error;
+        }
+
+        TypeRef[] argumentTypes = BindCallArguments(
+            expression,
+            new[] { argumentExpectedType });
+        TypeRef argumentType = argumentTypes[0];
+        TypeRef resultType;
+
+        switch (intrinsic)
+        {
+            case ResultIntrinsic.Ok:
+                if (!TypeRefInfo.IsValueType(argumentType))
+                {
+                    throw Error(
+                        expression.Arguments[0].Location,
+                        "函数 'ok' 的参数必须是值类型。");
+                }
+
+                resultType = TypeRef.ResultOf(argumentType);
+                break;
+
+            case ResultIntrinsic.Err:
+                if (argumentType != TypeRef.Error)
+                {
+                    throw Error(
+                        expression.Arguments[0].Location,
+                        "函数 'err' 的参数必须是 error，实际为 " +
+                        TypeName(argumentType) + "。");
+                }
+
+                resultType = expectedType!;
+                break;
+
+            case ResultIntrinsic.IsOk:
+            case ResultIntrinsic.IsErr:
+                RequireResultArgument(
+                    expression,
+                    argumentType,
+                    index: 0);
+                resultType = TypeRef.Bool;
+                break;
+
+            case ResultIntrinsic.Unwrap:
+                resultType =
+                    RequireResultArgument(
+                        expression,
+                        argumentType,
+                        index: 0)
+                    .ResultTypeArgument!;
+                break;
+
+            case ResultIntrinsic.UnwrapError:
+                RequireResultArgument(
+                    expression,
+                    argumentType,
+                    index: 0);
+                resultType = TypeRef.Error;
+                break;
+
+            case ResultIntrinsic.ErrorMessage:
+                if (argumentType != TypeRef.Error)
+                {
+                    throw Error(
+                        expression.Arguments[0].Location,
+                        "函数 'errorMessage' 需要 error 参数，实际为 " +
+                        TypeName(argumentType) + "。");
+                }
+
+                resultType = TypeRef.String;
+                break;
+
+            default:
+                throw new InvalidOperationException(
+                    "未知的 Result 内建函数。");
+        }
+
+        expression.ResultIntrinsic = intrinsic;
+        return resultType;
+    }
+
+    private TypeRef BindExceptionIntrinsic(
+        CallExpression expression,
+        ExceptionIntrinsic intrinsic)
+    {
+        switch (intrinsic)
+        {
+            case ExceptionIntrinsic.Panic:
+                RequireIntrinsicArity(expression, 1);
+                TypeRef[] argumentTypes = BindCallArguments(
+                    expression,
+                    new TypeRef?[] { TypeRef.String });
+
+                if (argumentTypes[0] != TypeRef.String)
+                {
+                    throw Error(
+                        expression.Arguments[0].Location,
+                        "函数 'panic' 的参数必须是 string，实际为 " +
+                        TypeName(argumentTypes[0]) + "。");
+                }
+
+                expression.ExceptionIntrinsic = intrinsic;
+                return TypeRef.Void;
+
+            case ExceptionIntrinsic.Recover:
+                RequireIntrinsicArity(expression, 0);
+                expression.ExceptionIntrinsic = intrinsic;
+                return TypeRef.PanicValue;
+
+            default:
+                throw new InvalidOperationException(
+                    "未知的异常内建函数。");
+        }
+    }
+
+    private void BindDeferStatement(DeferStatement statement)
+    {
+        CallExpression call = statement.Call;
+        BindExpression(call);
+
+        if (call.ExceptionIntrinsic is not null)
+        {
+            throw Error(
+                call.Location,
+                "defer 不支持 panic/recover 内建函数。");
+        }
+
+        if (call.Intrinsic is not null ||
+            call.ResultIntrinsic is not null)
+        {
+            throw Error(
+                call.Location,
+                "defer 只支持用户函数、内置函数或函数值调用。");
+        }
+
+        if (call.UserFunction is null &&
+            call.Builtin is null &&
+            call.IndirectVariable is null)
+        {
+            throw Error(
+                call.Location,
+                "defer 调用没有可延迟的函数目标。");
+        }
+    }
+
+    private static TypeRef RequireResultArgument(
+        CallExpression expression,
+        TypeRef argumentType,
+        int index)
+    {
+        if (!argumentType.IsResult)
+        {
+            throw Error(
+                expression.Arguments[index].Location,
+                "函数 '" + expression.Name + "' 的第 " +
+                (index + 1) + " 个参数必须是 Result<T>，实际为 " +
+                TypeName(argumentType) + "。");
+        }
+
+        return argumentType;
     }
 
     private static void RequireIntrinsicArity(

@@ -188,6 +188,54 @@ public sealed class ModuleTests
     }
 
     [Fact]
+    public void Modules_SupportGenericDefersAndPanicRecovery()
+    {
+        using var workspace = new Workspace();
+        workspace.Write(
+            "math.ml",
+            """
+            var message: string = "module cleanup";
+
+            fn cleanup() -> void {
+                print(message);
+            }
+
+            fn identity<T>(value: T) -> T {
+                defer cleanup();
+                return value;
+            }
+            """);
+        const string mainSource = """
+            import "math.ml";
+
+            fn handler() -> void {
+                var p: panicValue = recover();
+                if (p != noPanic) {
+                    print("module recovered");
+                }
+            }
+
+            fn work() -> void {
+                defer math.cleanup();
+                defer handler();
+                panic("boom");
+            }
+
+            print(math.identity(3));
+            work();
+            print("after");
+            """;
+        BytecodeModule module = CompileMain(
+            workspace.Write("main.ml", mainSource),
+            mainSource);
+
+        Assert.Equal(
+            "module cleanup\n3\nmodule recovered\n" +
+            "module cleanup\nafter\n",
+            Run(module));
+    }
+
+    [Fact]
     public void Modules_RejectInvalidImportsAndUses()
     {
         AssertModuleError(

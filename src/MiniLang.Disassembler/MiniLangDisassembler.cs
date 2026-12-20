@@ -410,6 +410,16 @@ public static class MiniLangDisassembler
                 instruction.Operand2.ToString(
                     CultureInfo.InvariantCulture),
 
+            OpCode.ResultErr =>
+                mnemonic + " c" +
+                instruction.Operand1.ToString(
+                    CultureInfo.InvariantCulture),
+
+            OpCode.Defer =>
+                mnemonic + " " +
+                instruction.Operand1.ToString(
+                    CultureInfo.InvariantCulture),
+
             _ => mnemonic
         };
     }

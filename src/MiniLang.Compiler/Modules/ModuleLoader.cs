@@ -25,12 +25,15 @@ internal sealed class ModuleLoader
             "while",
             "for",
             "return",
+            "defer",
+            "noPanic",
             "break",
             "continue",
             "true",
             "false",
             "typeof",
-            "import"
+            "import",
+            "Result"
         };
 
     private readonly CompileOptions _options;

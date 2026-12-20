@@ -490,6 +490,78 @@ public sealed class CoreTypesTests
     }
 
     [Fact]
+    public void TypeRef_SupportsResultAndErrorTypes()
+    {
+        TypeRef result = TypeRef.ResultOf(TypeRef.I32);
+        TypeRef typeParameter = TypeRef.TypeParameterOf("T");
+        TypeRef genericResult = TypeRef.ResultOf(typeParameter);
+        TypeRef nested = TypeRef.ResultOf(result);
+
+        Assert.True(result.IsResult);
+        Assert.True(TypeRefInfo.IsResult(result));
+        Assert.True(TypeRefInfo.IsValid(result));
+        Assert.True(TypeRefInfo.IsValueType(result));
+        Assert.Equal("Result<i32>", TypeRefInfo.ToKeyword(result));
+        Assert.Equal(
+            "Result<Result<i32>>",
+            TypeRefInfo.ToKeyword(nested));
+        Assert.True(
+            TypeRefInfo.ContainsTypeParameter(genericResult));
+        Assert.Equal(
+            "Result<T>",
+            TypeRefInfo.ToKeyword(genericResult));
+        Assert.True(TypeRef.Error.IsError);
+        Assert.True(TypeRefInfo.IsValid(TypeRef.Error));
+        Assert.True(TypeRefInfo.IsValueType(TypeRef.Error));
+        Assert.Equal("error", TypeRefInfo.ToKeyword(TypeRef.Error));
+        Assert.Equal(23, TypeRefInfo.GetScalarCode(TypeRef.Error));
+        Assert.True(
+            TypeRefInfo.TryGetScalarType(
+                23,
+                out TypeRef decodedError));
+        Assert.Equal(TypeRef.Error, decodedError);
+        Assert.True(
+            TypeRefInfo.CanExplicitConvert(
+                TypeRef.String,
+                TypeRef.Error));
+        Assert.Throws<ArgumentException>(
+            () => TypeRef.ResultOf(TypeRef.Void));
+    }
+
+    [Fact]
+    public void TypeRef_SupportsPanicValueAndNoPanicEquality()
+    {
+        TypeRef panicType = TypeRef.PanicValue;
+
+        Assert.True(panicType.IsPanicValue);
+        Assert.True(TypeRefInfo.IsPanicValue(panicType));
+        Assert.True(TypeRefInfo.IsValid(panicType));
+        Assert.True(TypeRefInfo.IsValueType(panicType));
+        Assert.Equal("panicValue", TypeRefInfo.ToKeyword(panicType));
+        Assert.Equal(25, TypeRefInfo.GetScalarCode(panicType));
+        Assert.True(
+            TypeRefInfo.TryGetScalarType(
+                25,
+                out TypeRef decoded));
+        Assert.Equal(TypeRef.PanicValue, decoded);
+        Assert.True(
+            TypeRefInfo.TryParseKeyword(
+                "panicValue",
+                out TypeRef parsed));
+        Assert.Equal(TypeRef.PanicValue, parsed);
+
+        Value noPanic = Value.FromNoPanic();
+        Value panicked = Value.FromPanic(
+            PanicValue.FromMessage("boom"));
+        Assert.True(noPanic.IsPanicValue);
+        Assert.True(noPanic.Equals(Value.FromNoPanic()));
+        Assert.True(panicked.Equals(Value.FromPanic(
+            PanicValue.FromMessage("boom"))));
+        Assert.False(noPanic.Equals(panicked));
+        Assert.False(panicked.Equals(noPanic));
+    }
+
+    [Fact]
     public void BuiltinCatalog_ContainsStableIdsAndSymbols()
     {
         Assert.Equal(42, BuiltinCatalog.All.Count);
@@ -568,7 +640,7 @@ public sealed class CoreTypesTests
     [Fact]
     public void OpCodeInfo_MapsMnemonicsAndOperandCounts()
     {
-        Assert.Equal(55, OpCodeInfo.All.Count);
+        Assert.Equal(66, OpCodeInfo.All.Count);
         Assert.Equal((byte)0x00, (byte)OpCode.Push);
         Assert.Equal((byte)0x0E, (byte)OpCode.Pow);
         Assert.Equal((byte)0x16, (byte)OpCode.IntToReal);
@@ -590,6 +662,17 @@ public sealed class CoreTypesTests
         Assert.Equal((byte)0x34, (byte)OpCode.ArrayRepeatTyped);
         Assert.Equal((byte)0x35, (byte)OpCode.ArrayNewFixedTyped);
         Assert.Equal((byte)0x36, (byte)OpCode.ArrayRepeatFixedTyped);
+        Assert.Equal((byte)0x37, (byte)OpCode.ResultOk);
+        Assert.Equal((byte)0x38, (byte)OpCode.ResultErr);
+        Assert.Equal((byte)0x39, (byte)OpCode.ResultIsOk);
+        Assert.Equal((byte)0x3A, (byte)OpCode.ResultIsErr);
+        Assert.Equal((byte)0x3B, (byte)OpCode.ResultUnwrap);
+        Assert.Equal((byte)0x3C, (byte)OpCode.ResultUnwrapError);
+        Assert.Equal((byte)0x3D, (byte)OpCode.ErrorMessage);
+        Assert.Equal((byte)0x3E, (byte)OpCode.Defer);
+        Assert.Equal((byte)0x3F, (byte)OpCode.Panic);
+        Assert.Equal((byte)0x40, (byte)OpCode.Recover);
+        Assert.Equal((byte)0x41, (byte)OpCode.NoPanic);
 
         Assert.Equal(1, OpCodeInfo.OperandCount(OpCode.Push));
         Assert.Equal(0, OpCodeInfo.OperandCount(OpCode.Add));

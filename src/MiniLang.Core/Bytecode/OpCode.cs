@@ -181,5 +181,38 @@ public enum OpCode : byte
     ArrayNewFixedTyped = 0x35,
 
     /// <summary>按类型值常量创建重复元素固定数组；操作数：类型常量索引、固定长度。</summary>
-    ArrayRepeatFixedTyped = 0x36
+    ArrayRepeatFixedTyped = 0x36,
+
+    /// <summary>把成功值包装为 Result.Ok。</summary>
+    ResultOk = 0x37,
+
+    /// <summary>把错误值包装为 Result.Err；操作数：Result 类型常量索引。</summary>
+    ResultErr = 0x38,
+
+    /// <summary>判断 Result 是否为 Ok。</summary>
+    ResultIsOk = 0x39,
+
+    /// <summary>判断 Result 是否为 Err。</summary>
+    ResultIsErr = 0x3A,
+
+    /// <summary>解包 Result 的成功值；Err 时触发 panic。</summary>
+    ResultUnwrap = 0x3B,
+
+    /// <summary>解包 Result 的错误值；Ok 时触发 panic。</summary>
+    ResultUnwrapError = 0x3C,
+
+    /// <summary>读取 error 的消息字符串。</summary>
+    ErrorMessage = 0x3D,
+
+    /// <summary>注册延迟调用；操作数：实参数量。</summary>
+    Defer = 0x3E,
+
+    /// <summary>触发 panic；栈顶是 string 消息。</summary>
+    Panic = 0x3F,
+
+    /// <summary>尝试恢复 panic，压入 panicValue。</summary>
+    Recover = 0x40,
+
+    /// <summary>压入 noPanic 常量。</summary>
+    NoPanic = 0x41
 }

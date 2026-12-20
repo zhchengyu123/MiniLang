@@ -69,6 +69,15 @@ public sealed class ExamplesTests
         (
             "generics.ml",
             "1\n1.5\ntrue\nhello\n11\n7\n0\n3\n4.0\n3.5\n42\n9\n"
+        ),
+        (
+            "result.ml",
+            "true\n5\ntrue\ndivision by zero\n-1\ntrue\ntrue\n5\ni32\n"
+        ),
+        (
+            "exceptions.ml",
+            "true\npanicValue\ntrue\nbefore panic\nrecovered\ndefer one\n" +
+            "after\ncleanup\n5\n"
         )
     ];
 

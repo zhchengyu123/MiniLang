@@ -283,6 +283,9 @@ internal sealed class Parser
             case TokenKind.Return:
                 return ParseReturnStatement();
 
+            case TokenKind.Defer:
+                return ParseDeferStatement();
+
             case TokenKind.Break:
             {
                 Token token = Advance();
@@ -329,6 +332,25 @@ internal sealed class Parser
             "代码块缺少 '}'。");
 
         return new BlockStatement(openBrace.Location, statements);
+    }
+
+    private DeferStatement ParseDeferStatement()
+    {
+        Token deferToken = Advance();
+        Expression expression = ParseExpression();
+
+        if (expression is not CallExpression call)
+        {
+            throw new CompileException(
+                expression.Location,
+                "defer 后必须是函数调用。");
+        }
+
+        Expect(
+            TokenKind.Semicolon,
+            "defer 语句后需要 ';'。");
+
+        return new DeferStatement(deferToken.Location, call);
     }
 
     private IfStatement ParseIfStatement()
@@ -763,6 +785,12 @@ internal sealed class Parser
                     token.Kind == TokenKind.True);
             }
 
+            case TokenKind.NoPanic:
+            {
+                Token token = Advance();
+                return new NoPanicExpression(token.Location);
+            }
+
             case TokenKind.StringLiteral:
             {
                 Token token = Advance();
@@ -1006,6 +1034,30 @@ internal sealed class Parser
             return ParseTypeOfType();
         }
 
+        if (token.Kind == TokenKind.ResultType)
+        {
+            TypeRef resultType = ParseResultType();
+
+            if (Match(TokenKind.LeftBracket))
+            {
+                Expect(
+                    TokenKind.RightBracket,
+                    "可变长度数组类型需要 '[]'。");
+                resultType = TypeRef.DynamicArrayOf(resultType);
+
+                if (Check(TokenKind.LeftBracket))
+                {
+                    throw Error(
+                        Current,
+                        "暂不支持嵌套数组类型。");
+                }
+            }
+
+            return new TypeSyntax(
+                token.Location,
+                resultType);
+        }
+
         if (token.Kind == TokenKind.Identifier &&
             _activeTypeParameters?.Contains(token.Text) == true)
         {
@@ -1132,6 +1184,11 @@ internal sealed class Parser
             return TypeRef.TypeParameterOf(token.Text);
         }
 
+        if (token.Kind == TokenKind.ResultType)
+        {
+            return ParseResultType();
+        }
+
         if (token.Kind != TokenKind.TypeKeyword ||
             !TypeRefInfo.TryParseKeyword(
                 token.Text,
@@ -1215,6 +1272,39 @@ internal sealed class Parser
             TypeRef.FunctionTypeOf(
                 parameterTypes,
                 returnType));
+    }
+
+    private TypeRef ParseResultType()
+    {
+        Token token = Expect(
+            TokenKind.ResultType,
+            "此处需要 Result 类型。");
+
+        Expect(
+            TokenKind.Less,
+            "Result 类型需要类型实参。");
+
+        TypeSyntax argumentSyntax = ParseType();
+
+        if (argumentSyntax.Type is not TypeRef argumentType)
+        {
+            throw new CompileException(
+                argumentSyntax.Location,
+                "Result 的类型实参不能使用 typeof 类型表达式。");
+        }
+
+        if (!TypeRefInfo.IsValueType(argumentType))
+        {
+            throw Error(
+                token,
+                "Result 的类型实参必须是值类型。");
+        }
+
+        Expect(
+            TokenKind.Greater,
+            "Result 类型需要 '>'。");
+
+        return TypeRef.ResultOf(argumentType);
     }
 
     private TypeSyntax ParseTypeOfType()

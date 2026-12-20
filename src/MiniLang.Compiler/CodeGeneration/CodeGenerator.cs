@@ -252,11 +252,11 @@ internal sealed class CodeGenerator
             return;
         }
 
-        if (ContainsFunctionValue(symbol.ReturnType))
+        if (ContainsRuntimeOnlyValue(symbol.ReturnType))
         {
-            // 非 void 函数的所有路径都已验证必须返回；函数值不能作为
-            // 模块常量序列化，因此不再为函数类型（或函数数组）生成
-            // 不可达的 null 函数回退。
+            // 非 void 函数的所有路径都已验证必须返回；函数值、Result、
+            // error 和 panicValue 不能作为普通模块常量序列化，因此
+            // 不再为这些类型生成不可达的默认值回退。
             return;
         }
 
@@ -328,15 +328,18 @@ internal sealed class CodeGenerator
         };
     }
 
-    private static bool ContainsFunctionValue(TypeRef type)
+    private static bool ContainsRuntimeOnlyValue(TypeRef type)
     {
-        if (type.IsFunction)
+        if (type.IsFunction ||
+            type.IsResult ||
+            type.IsError ||
+            type.IsPanicValue)
         {
             return true;
         }
 
         return type.IsArray &&
-               ContainsFunctionValue(
+               ContainsRuntimeOnlyValue(
                    TypeRefInfo.GetArrayElementType(type));
     }
 
@@ -443,6 +446,10 @@ internal sealed class CodeGenerator
                         expressionStatement.Location);
                 }
 
+                break;
+
+            case DeferStatement deferStatement:
+                GenerateDeferStatement(deferStatement);
                 break;
 
             default:
@@ -656,6 +663,12 @@ internal sealed class CodeGenerator
 
             case IdentifierExpression identifier:
                 GenerateIdentifierExpression(identifier);
+                break;
+
+            case NoPanicExpression:
+                _currentFunction!.Emit(
+                    OpCode.NoPanic,
+                    expression.Location);
                 break;
 
             case UnaryExpression unary:
@@ -1003,6 +1016,44 @@ internal sealed class CodeGenerator
 
     private void GenerateCallExpression(CallExpression expression)
     {
+        if (expression.ExceptionIntrinsic is ExceptionIntrinsic exceptionIntrinsic)
+        {
+            if (exceptionIntrinsic == ExceptionIntrinsic.Panic)
+            {
+                GenerateExpression(expression.Arguments[0]);
+                _currentFunction!.Emit(
+                    OpCode.Panic,
+                    expression.Location);
+                return;
+            }
+
+            _currentFunction!.Emit(
+                OpCode.Recover,
+                expression.Location);
+            return;
+        }
+
+        if (expression.ResultIntrinsic is ResultIntrinsic resultIntrinsic)
+        {
+            GenerateExpression(expression.Arguments[0]);
+
+            if (resultIntrinsic == ResultIntrinsic.Err)
+            {
+                int resultTypeConstant =
+                    _constants.Add(Value.FromType(expression.Type));
+                _currentFunction!.Emit(
+                    OpCode.ResultErr,
+                    expression.Location,
+                    resultTypeConstant);
+                return;
+            }
+
+            _currentFunction!.Emit(
+                GetResultIntrinsicOpCode(resultIntrinsic),
+                expression.Location);
+            return;
+        }
+
         if (expression.Intrinsic is ArrayIntrinsic intrinsic)
         {
             foreach (Expression argument in expression.Arguments)
@@ -1113,6 +1164,67 @@ internal sealed class CodeGenerator
             statement.Location);
     }
 
+    private void GenerateDeferStatement(DeferStatement statement)
+    {
+        CallExpression call = statement.Call;
+        IReadOnlyList<TypeRef> parameterTypes;
+
+        if (call.UserFunction is FunctionSymbol userFunction)
+        {
+            _currentFunction!.Emit(
+                OpCode.FunctionRef,
+                call.Location,
+                userFunction.FunctionId);
+            parameterTypes = userFunction.ParameterTypes;
+        }
+        else if (call.Builtin is BuiltinDescriptor builtin)
+        {
+            _currentFunction!.Emit(
+                OpCode.BuiltinRef,
+                call.Location,
+                (int)builtin.Id);
+            parameterTypes = builtin.ParameterTypes;
+        }
+        else if (call.IndirectVariable is VariableSymbol variable)
+        {
+            FunctionTypeInfo functionType =
+                variable.Type.FunctionType ??
+                throw new InvalidOperationException(
+                    "defer 的间接调用目标不是函数类型。");
+            EmitLoadVariable(
+                variable,
+                call.IndirectCaptureDepth,
+                call.Location);
+            parameterTypes = functionType.ParameterTypes;
+        }
+        else
+        {
+            throw new InvalidOperationException(
+                "defer 调用没有可延迟的函数目标。");
+        }
+
+        if (call.Arguments.Count != parameterTypes.Count)
+        {
+            throw new InvalidOperationException(
+                "defer 实参数量与绑定后的形参数量不一致。");
+        }
+
+        for (int index = 0; index < call.Arguments.Count; index++)
+        {
+            Expression argument = call.Arguments[index];
+            GenerateExpression(argument);
+            EmitConversion(
+                argument.Type,
+                parameterTypes[index],
+                argument.Location);
+        }
+
+        _currentFunction!.Emit(
+            OpCode.Defer,
+            call.Location,
+            call.Arguments.Count);
+    }
+
     private void GenerateArrayLiteralExpression(
         ArrayLiteralExpression expression)
     {
@@ -1134,7 +1246,7 @@ internal sealed class CodeGenerator
                 element.Location);
         }
 
-        if (elementType.IsFunction)
+        if (RequiresTypedArrayElement(elementType))
         {
             int typeConstant =
                 _constants.Add(Value.FromType(elementType));
@@ -1200,7 +1312,7 @@ internal sealed class CodeGenerator
 
         GenerateExpression(expression.Value);
 
-        if (elementType.IsFunction)
+        if (RequiresTypedArrayElement(elementType))
         {
             int typeConstant =
                 _constants.Add(Value.FromType(elementType));
@@ -1268,6 +1380,27 @@ internal sealed class CodeGenerator
             _ => throw new InvalidOperationException(
                 "未知的数组内建函数。")
         };
+    }
+
+    private static OpCode GetResultIntrinsicOpCode(
+        ResultIntrinsic intrinsic)
+    {
+        return intrinsic switch
+        {
+            ResultIntrinsic.Ok => OpCode.ResultOk,
+            ResultIntrinsic.IsOk => OpCode.ResultIsOk,
+            ResultIntrinsic.IsErr => OpCode.ResultIsErr,
+            ResultIntrinsic.Unwrap => OpCode.ResultUnwrap,
+            ResultIntrinsic.UnwrapError => OpCode.ResultUnwrapError,
+            ResultIntrinsic.ErrorMessage => OpCode.ErrorMessage,
+            _ => throw new InvalidOperationException(
+                "未知的 Result 内建函数。")
+        };
+    }
+
+    private static bool RequiresTypedArrayElement(TypeRef elementType)
+    {
+        return elementType.IsFunction || elementType.IsResult;
     }
 
     private void EmitPushConstant(

@@ -21,6 +21,8 @@ public readonly struct Value : IEquatable<Value>
     private readonly ArrayValue? _arrayValue;
     private readonly TypeRef? _typeValue;
     private readonly FunctionValue? _functionValue;
+    private readonly ResultValue? _resultValue;
+    private readonly PanicValue? _panicValue;
 
     private Value(
         TypeRef type,
@@ -31,7 +33,9 @@ public readonly struct Value : IEquatable<Value>
         string? stringValue,
         ArrayValue? arrayValue = null,
         TypeRef? typeValue = null,
-        FunctionValue? functionValue = null)
+        FunctionValue? functionValue = null,
+        ResultValue? resultValue = null,
+        PanicValue? panicValue = null)
     {
         _type = type;
         _intValue = intValue;
@@ -42,6 +46,8 @@ public readonly struct Value : IEquatable<Value>
         _arrayValue = arrayValue;
         _typeValue = typeValue;
         _functionValue = functionValue;
+        _resultValue = resultValue;
+        _panicValue = panicValue;
     }
 
     /// <summary>值的类型；未初始化的 Value 默认视为 int 零。</summary>
@@ -70,6 +76,15 @@ public readonly struct Value : IEquatable<Value>
 
     /// <summary>是否为一等函数值。</summary>
     public bool IsFunction => Type.IsFunction;
+
+    /// <summary>是否为 error 值。</summary>
+    public bool IsError => Type.IsError;
+
+    /// <summary>是否为 Result 值。</summary>
+    public bool IsResult => Type.IsResult;
+
+    /// <summary>是否为 panicValue 值。</summary>
+    public bool IsPanicValue => Type.IsPanicValue;
 
     /// <summary>创建 int 值。</summary>
     public static Value FromInt(BigInteger value)
@@ -255,6 +270,53 @@ public readonly struct Value : IEquatable<Value>
             functionValue: value);
     }
 
+    /// <summary>创建 error 值。</summary>
+    public static Value FromError(string message)
+    {
+        ArgumentNullException.ThrowIfNull(message);
+        return new Value(
+            TypeRef.Error,
+            BigInteger.Zero,
+            null,
+            0.0,
+            false,
+            message);
+    }
+
+    /// <summary>创建 Result 值。</summary>
+    public static Value FromResult(ResultValue value)
+    {
+        ArgumentNullException.ThrowIfNull(value);
+        return new Value(
+            value.Type,
+            BigInteger.Zero,
+            null,
+            0.0,
+            false,
+            null,
+            resultValue: value);
+    }
+
+    /// <summary>创建 panicValue 值。</summary>
+    public static Value FromPanic(PanicValue value)
+    {
+        ArgumentNullException.ThrowIfNull(value);
+        return new Value(
+            TypeRef.PanicValue,
+            BigInteger.Zero,
+            null,
+            0.0,
+            false,
+            null,
+            panicValue: value);
+    }
+
+    /// <summary>创建“无 panic”值。</summary>
+    public static Value FromNoPanic()
+    {
+        return FromPanic(PanicValue.NoPanic);
+    }
+
     /// <summary>按 int 读取值；类型不匹配时抛出 InvalidOperationException。</summary>
     public BigInteger AsInt()
     {
@@ -352,6 +414,37 @@ public readonly struct Value : IEquatable<Value>
         return _functionValue;
     }
 
+    /// <summary>读取 error 的消息。</summary>
+    public string AsError()
+    {
+        EnsureType(TypeRef.Error);
+        return _stringValue!;
+    }
+
+    /// <summary>读取 Result 联合值。</summary>
+    public ResultValue AsResult()
+    {
+        if (!IsResult || _resultValue is null)
+        {
+            throw new InvalidOperationException(
+                "Value 的类型是 " + Type + "，不是 Result。");
+        }
+
+        return _resultValue;
+    }
+
+    /// <summary>读取 panicValue 值。</summary>
+    public PanicValue AsPanicValue()
+    {
+        if (!IsPanicValue || _panicValue is null)
+        {
+            throw new InvalidOperationException(
+                "Value 的类型是 " + Type + "，不是 panicValue。");
+        }
+
+        return _panicValue;
+    }
+
     /// <summary>
     /// 结构相等：
     /// - 类型必须结构相同；
@@ -398,6 +491,16 @@ public readonly struct Value : IEquatable<Value>
             TypeKind.Function => Equals(
                 _functionValue,
                 other._functionValue),
+            TypeKind.Error => string.Equals(
+                _stringValue,
+                other._stringValue,
+                StringComparison.Ordinal),
+            TypeKind.Result => Equals(
+                _resultValue,
+                other._resultValue),
+            TypeKind.PanicValue => Equals(
+                _panicValue,
+                other._panicValue),
             _ => false
         };
     }
@@ -445,6 +548,17 @@ public readonly struct Value : IEquatable<Value>
                 _functionValue is null
                     ? 0
                     : _functionValue.GetHashCode()),
+            TypeKind.Error => HashCode.Combine(
+                Type,
+                _stringValue is null
+                    ? 0
+                    : StringComparer.Ordinal.GetHashCode(_stringValue)),
+            TypeKind.Result => HashCode.Combine(
+                Type,
+                _resultValue),
+            TypeKind.PanicValue => HashCode.Combine(
+                Type,
+                _panicValue),
             _ => HashCode.Combine(Type)
         };
     }
@@ -476,6 +590,12 @@ public readonly struct Value : IEquatable<Value>
             TypeKind.Type => TypeRefInfo.ToKeyword(_typeValue!),
             TypeKind.Function =>
                 _functionValue?.ToString() ?? "<function>",
+            TypeKind.Error => "<error: " +
+                (_stringValue ?? string.Empty) + ">",
+            TypeKind.Result =>
+                _resultValue?.ToString() ?? "<result>",
+            TypeKind.PanicValue =>
+                _panicValue?.ToString() ?? "noPanic",
             _ => string.Empty
         };
     }

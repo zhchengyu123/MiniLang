@@ -29,13 +29,15 @@ public sealed class VmRuntimeException : Exception
         SourceLocation? location,
         string? functionName,
         int? instructionIndex,
-        IReadOnlyList<VmStackFrame> callStack)
+        IReadOnlyList<VmStackFrame> callStack,
+        string errorLabel = "runtime error")
         : base(FormatMessage(
             message,
             location,
             functionName,
             instructionIndex,
-            callStack))
+            callStack,
+            errorLabel))
     {
         ArgumentNullException.ThrowIfNull(callStack);
 
@@ -66,22 +68,23 @@ public sealed class VmRuntimeException : Exception
         SourceLocation? location,
         string? functionName,
         int? instructionIndex,
-        IReadOnlyList<VmStackFrame>? callStack)
+        IReadOnlyList<VmStackFrame>? callStack,
+        string errorLabel)
     {
         string header;
 
         if (location is SourceLocation sourceLocation)
         {
-            header = sourceLocation + ": runtime error: " + message;
+            header = sourceLocation + ": " + errorLabel + ": " + message;
         }
         else if (functionName is not null && instructionIndex is int index)
         {
             header = functionName + "[" + index +
-                "]: runtime error: " + message;
+                "]: " + errorLabel + ": " + message;
         }
         else
         {
-            header = "runtime error: " + message;
+            header = errorLabel + ": " + message;
         }
 
         if (callStack is null || callStack.Count <= 1)

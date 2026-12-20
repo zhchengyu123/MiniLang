@@ -26,6 +26,8 @@ public static class BytecodeSerializer
 
     private const byte FunctionTypeTag = 21;
 
+    private const byte ResultTypeTag = 24;
+
     private const int MaxTypeNestingDepth = 64;
 
     /// <summary>把模块序列化为 .mlbc 字节数组。</summary>
@@ -253,6 +255,24 @@ public static class BytecodeSerializer
             }
 
             WriteType(writer, functionType.ReturnType, depth + 1);
+            return;
+        }
+
+        if (type.Kind == TypeKind.Result)
+        {
+            if (depth >= MaxTypeNestingDepth)
+            {
+                throw new BytecodeFormatException(
+                    "类型嵌套层数超出限制。");
+            }
+
+            writer.Write(ResultTypeTag);
+            WriteType(
+                writer,
+                type.ResultTypeArgument ??
+                throw new BytecodeFormatException(
+                    "Result 类型缺少类型实参。"),
+                depth + 1);
             return;
         }
 
@@ -610,6 +630,31 @@ public static class BytecodeSerializer
             {
                 throw new BytecodeFormatException(
                     "无效的函数类型：" + exception.Message,
+                    tagPosition);
+            }
+        }
+
+        if (tag == ResultTypeTag)
+        {
+            if (depth >= MaxTypeNestingDepth)
+            {
+                throw new BytecodeFormatException(
+                    "类型嵌套层数超出限制。",
+                    tagPosition);
+            }
+
+            TypeRef valueType = ReadType(
+                ref reader,
+                depth + 1);
+
+            try
+            {
+                return TypeRef.ResultOf(valueType);
+            }
+            catch (ArgumentException exception)
+            {
+                throw new BytecodeFormatException(
+                    "无效的 Result 类型：" + exception.Message,
                     tagPosition);
             }
         }

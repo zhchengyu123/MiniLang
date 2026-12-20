@@ -20,7 +20,8 @@ public static class TypeRefInfo
             if (type.FunctionType is null ||
                 type.ElementType is not null ||
                 type.FixedLength is not null ||
-                type.TypeParameterName is not null)
+                type.TypeParameterName is not null ||
+                type.ResultTypeArgument is not null)
             {
                 return false;
             }
@@ -40,7 +41,8 @@ public static class TypeRefInfo
         if (type.Kind == TypeKind.Array)
         {
             if (type.ElementType is null ||
-                type.TypeParameterName is not null)
+                type.TypeParameterName is not null ||
+                type.ResultTypeArgument is not null)
             {
                 return false;
             }
@@ -58,13 +60,25 @@ public static class TypeRefInfo
             return !string.IsNullOrEmpty(type.TypeParameterName) &&
                    type.ElementType is null &&
                    type.FixedLength is null &&
+                   type.ResultTypeArgument is null &&
                    type.FunctionType is null;
+        }
+
+        if (type.Kind == TypeKind.Result)
+        {
+            return type.ResultTypeArgument is not null &&
+                   IsValueType(type.ResultTypeArgument) &&
+                   type.ElementType is null &&
+                   type.FixedLength is null &&
+                   type.FunctionType is null &&
+                   type.TypeParameterName is null;
         }
 
         return type.ElementType is null &&
                type.FixedLength is null &&
                type.FunctionType is null &&
-               type.TypeParameterName is null;
+               type.TypeParameterName is null &&
+               type.ResultTypeArgument is null;
     }
 
     /// <summary>判断类型是否可以作为值类型。</summary>
@@ -89,6 +103,21 @@ public static class TypeRefInfo
     public static bool IsTypeParameter(TypeRef type)
     {
         return type.Kind == TypeKind.TypeParameter;
+    }
+
+    public static bool IsResult(TypeRef type)
+    {
+        return type.Kind == TypeKind.Result;
+    }
+
+    public static bool IsError(TypeRef type)
+    {
+        return type.Kind == TypeKind.Error;
+    }
+
+    public static bool IsPanicValue(TypeRef type)
+    {
+        return type.Kind == TypeKind.PanicValue;
     }
 
     /// <summary>判断类型（包括数组/函数类型内部）是否含有类型参数。</summary>
@@ -120,7 +149,28 @@ public static class TypeRefInfo
             return ContainsTypeParameter(type.FunctionType.ReturnType);
         }
 
+        if (type.IsResult &&
+            type.ResultTypeArgument is not null)
+        {
+            return ContainsTypeParameter(type.ResultTypeArgument);
+        }
+
         return false;
+    }
+
+    /// <summary>判断类型是否可作为 .mlbc 常量池中的值类型。</summary>
+    public static bool IsConstantType(TypeRef type)
+    {
+        ArgumentNullException.ThrowIfNull(type);
+
+        return IsValid(type) &&
+               IsValueType(type) &&
+               !type.IsArray &&
+               !type.IsFunction &&
+               !type.IsTypeParameter &&
+               !type.IsResult &&
+               !type.IsError &&
+               !type.IsPanicValue;
     }
 
     /// <summary>取得数组元素类型；不是数组时抛出异常。</summary>
@@ -205,7 +255,9 @@ public static class TypeRefInfo
     /// <summary>判断是否为允许显式转换的目标类型。</summary>
     public static bool IsCastTarget(TypeRef type)
     {
-        return IsNumeric(type) || type.Kind == TypeKind.Char;
+        return IsNumeric(type) ||
+               type.Kind == TypeKind.Char ||
+               type.IsError;
     }
 
     /// <summary>
@@ -216,7 +268,8 @@ public static class TypeRefInfo
     {
         if (from.IsArray || to.IsArray ||
             from.IsFunction || to.IsFunction ||
-            from.IsTypeParameter || to.IsTypeParameter)
+            from.IsTypeParameter || to.IsTypeParameter ||
+            from.IsResult || to.IsResult)
         {
             return false;
         }
@@ -224,6 +277,11 @@ public static class TypeRefInfo
         if (from == to)
         {
             return IsCastTarget(from);
+        }
+
+        if (from == TypeRef.String && to.IsError)
+        {
+            return true;
         }
 
         if (IsNumeric(from) && IsNumeric(to))
@@ -342,6 +400,30 @@ public static class TypeRefInfo
                     nameof(type));
         }
 
+        if (type.Kind == TypeKind.Result)
+        {
+            TypeRef? argument = type.ResultTypeArgument;
+
+            if (argument is null)
+            {
+                throw new ArgumentException(
+                    "Result 类型缺少类型实参。",
+                    nameof(type));
+            }
+
+            return "Result<" + ToKeyword(argument) + ">";
+        }
+
+        if (type.Kind == TypeKind.Error)
+        {
+            return "error";
+        }
+
+        if (type.Kind == TypeKind.PanicValue)
+        {
+            return "panicValue";
+        }
+
         return type.Kind switch
         {
             TypeKind.Int => "int",
@@ -451,6 +533,14 @@ public static class TypeRefInfo
                 type = TypeRef.Type;
                 return true;
 
+            case "error":
+                type = TypeRef.Error;
+                return true;
+
+            case "panicValue":
+                type = TypeRef.PanicValue;
+                return true;
+
             default:
                 type = null!;
                 return false;
@@ -462,10 +552,11 @@ public static class TypeRefInfo
     {
         ArgumentNullException.ThrowIfNull(type);
 
-        if (type.IsArray || type.IsFunction || type.IsTypeParameter)
+        if (type.IsArray || type.IsFunction ||
+            type.IsTypeParameter || type.IsResult)
         {
             throw new ArgumentException(
-                "数组和函数类型没有标量编码。",
+                "数组、Result 和泛型类型参数没有标量编码。",
                 nameof(type));
         }
 
@@ -496,6 +587,8 @@ public static class TypeRefInfo
             16 => TypeRef.F64,
             17 => TypeRef.Char,
             20 => TypeRef.Type,
+            23 => TypeRef.Error,
+            25 => TypeRef.PanicValue,
             _ => null!
         };
 

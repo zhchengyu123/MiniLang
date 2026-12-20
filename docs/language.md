@@ -17,10 +17,11 @@
   下划线；源代码标识符不允许 `$`。标识符区分大小写。
 - 关键字不能作为标识符：
    `var`、`fn`、`if`、`else`、`while`、`for`、`return`、
-   `break`、`continue`、`true`、`false`、`int`、`real`、
+   `defer`、`break`、`continue`、`true`、`false`、`noPanic`、
+   `Result`、`int`、`real`、
    `bool`、`string`、`void`、`i8`、`i16`、`i32`、`i64`、`i128`、
    `u8`、`u16`、`u32`、`u64`、`u128`、`f32`、`f64`、`char`、`type`、
-   `typeof`、`import`。
+   `error`、`panicValue`、`typeof`、`import`。
 
 ### 1.2 字面量
 
@@ -64,19 +65,22 @@ Parameter      := Ident ":" Type
 GlobalVarDecl  := "var" Ident [ ":" Type ] "=" Expression ";"
 
 Type           := ScalarType [ "[]" ]
+                | ResultType [ "[]" ]
                 | "[" ArrayElementType ";" IntegerLiteral "]"
                 | "(" FunctionType ")" "[]"
                 | "typeof" "(" Expression ")"
                 | FunctionType
                 | TypeParameter
 TypeParameter   := Ident   // 仅限泛型函数的作用域内
-ArrayElementType := ScalarType | "(" FunctionType ")"
+ResultType     := "Result" "<" Type ">"
+ArrayElementType := ScalarType | ResultType | "(" FunctionType ")"
 FunctionType   := "fn" "(" [ TypeList ] ")" "->" Type
 TypeList       := Type ("," Type)*
 ScalarType     := "int" | "real" | "bool" | "string" | "void"
                 | "i8" | "i16" | "i32" | "i64" | "i128"
                 | "u8" | "u16" | "u32" | "u64" | "u128"
                 | "f32" | "f64" | "char" | "type"
+                | "error" | "panicValue"
 Statement      := Block
                 | VarDeclStmt
                 | EmptyStmt
@@ -84,6 +88,7 @@ Statement      := Block
                 | WhileStmt
                 | ForStmt
                 | ReturnStmt
+                | DeferStmt
                 | BreakStmt
                 | ContinueStmt
                 | AssignmentStmt
@@ -99,6 +104,8 @@ ForInit        := VarDeclNoSemicolon | AssignmentNoSemicolon | ExpressionNoSemic
 ForUpdate      := AssignmentNoSemicolon | ExpressionNoSemicolon
 ControlBody    := Statement          // 不能直接是 var 声明
 ReturnStmt     := "return" [ Expression ] ";"
+DeferStmt      := "defer" Expression ";"
+                // 表达式必须是函数调用
 BreakStmt      := "break" ";"
 ContinueStmt   := "continue" ";"
 AssignmentStmt := (QualifiedIdent | Postfix) "=" Expression ";"
@@ -120,6 +127,7 @@ Primary        := IntLiteral
                 | RealLiteral
                 | CharLiteral
                 | "true" | "false"
+                | "noPanic"
                 | StringLiteral
                 | QualifiedIdent
                 | QualifiedIdent "(" [ ExpressionList ] ")"
@@ -138,11 +146,12 @@ ExpressionList := Expression ("," Expression)*
 - `void` 只能作为函数返回类型，不能作为参数或变量类型。
 - 类型名后跟括号是显式类型转换，例如 `i32(1)`、`f64(x)`、`char(65)`；
   转换规则见 2.4 节。
-- 当前不支持嵌套数组类型；数组元素类型可以是标量类型或函数类型。函数
-  类型作为数组元素时必须写括号：可变长度写作 `(fn(...) -> ...)[]`，固定
-  长度写作 `[(fn(...) -> ...); N]`；`fn(...) -> T[]` 仍表示返回数组的函数。
-  数组元素类型不能是 `void`。`[T; N]` 中的 `N` 必须是非负整数常量（可带
-  整数类型后缀，值必须在 32 位有符号整数范围内）。
+- 当前不支持嵌套数组类型；数组元素类型可以是标量类型、`Result<T>` 或
+  函数类型。`Result<T>` 数组写作 `Result<T>[]` 或 `[Result<T>; N]`。函数
+  类型作为数组元素时必须写括号：可变长度写作 `(fn(...) -> ...)[]`，
+  固定长度写作 `[(fn(...) -> ...); N]`；`fn(...) -> T[]` 仍表示返回数组
+  的函数。数组元素类型不能是 `void`。`[T; N]` 中的 `N` 必须是非负整数
+  常量（可带整数类型后缀，值必须在 32 位有符号整数范围内）。
 - `type` 是一等类型值的类型；类型值可以存储、传递、返回、比较，见 7.4 节。
 - 函数类型写作 `fn(T1, T2) -> R`；参数不能是 `void`，返回类型可以是 `void`；
   函数类型可以嵌套；函数类型本身不能直接带 `[]` 后缀，作为数组元素类型
@@ -160,6 +169,10 @@ ExpressionList := Expression ("," Expression)*
   类型，不会求值 `expr`。`typeof` 类型表达式不能带 `[]` 后缀；函数签名中
   的 `typeof` 类型表达式在函数声明处解析，因此包含类型表达式的函数不能在
   声明之前调用（递归函数体内调用不受此限制）。
+- `Result<T>` 是内置联合类型，值是 `Ok(T)` 或 `Err(error)`；`error` 是
+  保存错误消息的值类型；`panicValue` 是带“无 panic”状态的 panic/recover
+  值类型。`noPanic` 是 `panicValue` 的常量。`defer` 后的表达式必须是
+  函数调用；`panic` 和 `recover` 是保留的内建函数名。详见 5.8 和 5.9 节。
 - `import "路径";` 只能出现在文件开头、其他声明或语句之前；路径相对于当前
   源文件解析。每个 `.ml` 文件是一个模块，模块名取文件名的词干（不含扩展名）。
   模块名必须是合法的源码标识符，不能包含 `$`，也不能是关键字或类型名。
@@ -202,9 +215,12 @@ ExpressionList := Expression ("," Expression)*
 | `bool` | 布尔值 |
 | `string` | 不可变字符串 |
 | `type` | 一等类型值，表示一个静态类型；支持相等比较、`print` 和 `toString`，见 7.4 节 |
+| `Result<T>` | 内置联合类型，值为 `Ok(T)` 或 `Err(error)`；`T` 必须是值类型 |
+| `error` | 错误值类型，保存错误消息；`error("msg")` 构造，支持相等比较 |
+| `panicValue` | panic/recover 值类型；带“无 panic”状态，支持相等比较；常量 `noPanic` |
 | `fn(T1, T2, ...) -> R` | 函数类型，参数不能为 `void`，返回类型可为 `void`；参数/返回类型可嵌套函数类型 |
-| `T[]` | 可变长度数组，元素类型为标量类型或函数类型（函数元素写作 `(fn...)`），不能是 `void` |
-| `[T; N]` | 固定长度数组，长度为编译期常量 `N`；`T` 是标量或函数类型，`N` 是非负 32 位整数 |
+| `T[]` | 可变长度数组，元素类型为标量类型、`Result<T>` 或函数类型（函数元素写作 `(fn...)`），不能是 `void` |
+| `[T; N]` | 固定长度数组，长度为编译期常量 `N`；`T` 是标量、`Result<T>` 或函数类型，`N` 是非负 32 位整数 |
 | `void` | 没有值；只能用于函数返回类型 |
 
 类型系统使用结构类型表示：数组类型由元素类型和可选的固定长度组成，
@@ -221,6 +237,8 @@ ExpressionList := Expression ("," Expression)*
 唯一的隐式转换仍是 `int` 到 `real`；不存在 `i32` 到 `int`/`f64`/
 `real`、`f64` 到 `real`、数值到 `bool`、固定宽度数值之间的隐式转换。
 类型值 `type` 也不参与数值转换。
+显式转换允许把 `string` 转换为 `error`（例如 `error("msg")`）；`Result<T>`、
+`panicValue` 和 `error` 之间没有其它隐式或显式转换。
 函数值之间只有函数类型完全相同才可赋值、传递或返回，不存在函数类型
 之间的隐式或显式转换。
 显式转换使用类型转换语法 `i32(expr)`、`f64(expr)`、`char(expr)` 等；
@@ -254,10 +272,14 @@ ExpressionList := Expression ("," Expression)*
 - `bool`：`true` 或 `false`；
 - `string`：原样输出（`print` 不添加引号）；
 - `type`：输出该类型值所表示类型的规范名称，例如 `i32`、`i32[]`、
-  `[i32; 2]`、`(fn(i32) -> i32)[]`、`void`；
+  `[i32; 2]`、`(fn(i32) -> i32)[]`、`Result<i32>`、`panicValue`、`void`；
 - `real`：绝对值在 `[1e-4, 1e15)` 范围内使用定点表示，否则使用
   `e` 科学计数法，指数带显式符号；整数实数补 `.0`；特殊值显示为
-   `NaN`、`Infinity`、`-Infinity`。
+  `NaN`、`Infinity`、`-Infinity`。
+
+`Result<T>`、`error` 和 `panicValue` 不直接支持 `print`/`toString`；可通过
+`unwrap`/`unwrapError`/`errorMessage` 取出内容，或用 `==`/`!=` 与
+`noPanic` 比较 panic 值。
 
 ### 2.4 固定宽度类型与 char 语义
 
@@ -353,6 +375,8 @@ ExpressionList := Expression ("," Expression)*
   读写对两种数组都可用。
 - 函数数组的 `contains`/`indexOf` 使用函数值引用相等（闭包还包含其
   捕获环境）；函数数组元素可以保存命名函数、内置函数值、匿名函数和闭包。
+- `Result<T>` 和 `panicValue` 也可以作为数组元素；`contains`/`indexOf`
+  使用其相等规则（Result 按状态和负载，panicValue 按状态和消息）。
 - 不同类型（包括不同固定长度）之间不能隐式或显式转换，例如
   `[i32; 2]` 不能赋给 `i32[]` 或 `[i32; 3]`。
 - 当前数组不支持 `==`/`!=`，不能作为 `print`/`toString` 的参数，也不能
@@ -747,6 +771,141 @@ print(apply(increment, 3));
 - 导入模块中的泛型函数通过 `模块名.函数名` 调用或作为函数值使用；类型推导
   和单态化规则相同。
 
+### 5.8 Result&lt;T&gt;、error 与内建结果函数
+
+`Result<T>` 是内置的联合类型，值只有两种状态：
+
+- `Ok(T)`：包含一个成功值；
+- `Err(error)`：包含一个错误值。
+
+`error` 是内置错误值类型，保存一段错误消息；`error("message")` 把
+`string` 显式转换为 `error`。错误值支持 `==`/`!=`（按消息比较）。第一版
+不提供用户定义的联合类型或通用泛型类型，`Result<T>` 是唯一的内置泛型
+类型；它和普通值类型一样可以用于变量、参数、返回值、函数类型、
+`Result<T>[]`、`[Result<T>; N]`，也可以作为泛型函数的类型实参（支持
+`Result<Result<i32>>` 这样的嵌套）。`T` 必须是值类型。
+
+内建结果函数（保留名称，不能作为函数值或 `defer` 目标）：
+
+| 函数 | 签名语义 | 说明 |
+| --- | --- | --- |
+| `ok(value)` | `T -> Result<T>` | `T` 由参数类型推导 |
+| `err(errorValue)` | `error -> Result<T>` | `T` 不能从 `error` 推导，必须由目标类型提供（变量类型、赋值目标、函数返回/参数类型或数组元素类型） |
+| `isOk(result)` | `Result<T> -> bool` | 判断是否为 `Ok` |
+| `isErr(result)` | `Result<T> -> bool` | 判断是否为 `Err` |
+| `unwrap(result)` | `Result<T> -> T` | `Err` 时触发语言级 panic |
+| `unwrapError(result)` | `Result<T> -> error` | `Ok` 时触发语言级 panic |
+| `errorMessage(errorValue)` | `error -> string` | 取得错误消息 |
+
+```ml
+fn divide(a: i32, b: i32) -> Result<i32> {
+    if (b == 0) {
+        return err(error("division by zero"));
+    }
+    return ok(a / b);
+}
+
+fn unwrapOr<T>(value: Result<T>, fallback: T) -> T {
+    if (isOk(value)) {
+        return unwrap(value);
+    }
+    return fallback;
+}
+
+var result = divide(10, 2);
+print(unwrap(result));             // 5
+var failed = divide(1, 0);
+print(errorMessage(unwrapError(failed))); // division by zero
+print(unwrapOr(failed, -1));       // -1
+```
+
+- `err(...)` 没有目标 `Result<T>` 类型时是编译错误。`ok(value)` 的参数会
+  先独立绑定，不借助外部目标类型；需要目标类型才能解析的实参限制与泛型
+  调用类似。
+- `Result<T>`、`error` 不直接支持 `print`/`toString`；使用上表函数取出
+  内容。`Result<T>` 的 `==`/`!=` 按状态和负载比较；数组负载仍按引用比较。
+- `unwrap`/`unwrapError` 的失败是可被 `recover()` 捕获的语言级 panic，
+  见 5.9 节；成功时返回负载。
+- `ok`、`err`、`isOk`、`isErr`、`unwrap`、`unwrapError` 和 `errorMessage`
+  是编译器内建函数，不是普通用户函数或内置库函数值。
+
+### 5.9 defer、panic 与 recover
+
+语言提供 Go 风格的 `defer`、`panic` 和 `recover`：
+
+```ml
+fn cleanup() -> void {
+    print("cleanup");
+}
+
+fn handler() -> void {
+    var p: panicValue = recover();
+    if (p != noPanic) {
+        print("recovered");
+    }
+}
+
+fn work() -> i32 {
+    defer cleanup();
+    defer handler();
+    panic("boom");
+    return 1; // panic 不会让控制流到达这里
+}
+
+print(work()); // 先输出 recovered、cleanup，再输出恢复后的默认值 0
+```
+
+#### defer
+
+- `defer` 语句的形式是 `defer 函数调用;`；它只能延迟函数调用，不能延迟
+  任意表达式、类型转换、数组内建函数、`Result` 内建函数或 `panic`/
+  `recover` 内建函数。
+- 可延迟的目标包括：用户函数（含泛型函数的某个实例化）、导入模块的
+  函数、内置库函数和函数类型变量（包括闭包）。目标函数值和所有实参在
+  执行 `defer` 语句时就求值并保存，真正调用发生在稍后；之后对变量或
+  函数值的修改不会影响已经注册的延迟调用。
+- 同一个函数/入口脚本注册的延迟调用按**后进先出**顺序执行。`defer` 可以
+  出现在循环和分支中，每次执行都会注册一个新的延迟调用。
+- 函数从任意 `return`、函数末尾、panic 展开或未捕获的 panic 终止时都会
+  执行已经注册的延迟调用；延迟函数的返回值被丢弃。延迟函数自身也可以
+  注册并在返回/展开时执行自己的 defer。
+- defer 不能修改已经计算好的普通返回值（语言没有命名返回值）；它可以通过
+  输出、全局变量和捕获环境产生副作用。若普通返回在延迟调用期间被 panic
+  打断，而该 panic 随后被恢复，则该函数返回其返回类型的默认值，而不是原先
+  的返回值。
+- 恢复后的默认值规则：整数/实数/浮点/char 为零，`bool` 为 `false`，
+  `string` 为空串，数组为空数组（固定长度数组用默认元素填充），函数值为空
+  函数值，`Result<T>` 为 `Err(error(""))`，`error` 为空消息错误，
+  `panicValue` 为 `noPanic`，`type` 为 `void`；`void` 函数不产生值。
+
+#### panic 与 recover
+
+- `panic(message)` 的参数必须是 `string`，触发一个语言级 panic，消息用于
+  未恢复时的错误显示。`panic` 的表达式类型是 `void`，直接使用其值无法通过
+  类型检查。编译器不会把 `panic(...)` 当作必然不返回的语句；非 void 函数
+  使用它时仍需保留满足返回分析的 `return` 语句（该 return 可以不可达）。
+- `recover()` 不接受参数，返回 `panicValue`。只有当它由**当前正在执行的
+  延迟函数直接调用**且此时确有活动 panic 时，才返回该 panic 的值并停止
+  panic 展开；否则返回 `noPanic`。在普通函数中调用、经由另一个普通函数
+  间接调用、或没有活动 panic 时调用 `recover()` 都返回 `noPanic`。
+  一次 panic 被恢复后，再次调用 `recover()` 也返回 `noPanic`。
+- `panicValue` 是值类型，带“无 panic”状态；`noPanic` 是它的常量。值支持
+  `==`/`!=`：`noPanic == noPanic` 为真，panic 值与 `noPanic` 不相等；
+  两个 panic 值按 panic 消息比较。第一版不提供直接读取 panic 消息的
+  内建函数；未恢复的 panic 会在运行时错误中显示消息和调用栈。
+- panic 展开按调用栈从内到外执行每个函数已经注册的延迟调用，再继续向
+  调用者传播。若延迟调用自身触发新的 panic，新 panic 取代原来的 panic
+  继续展开；剩下的延迟调用仍会执行。若某个延迟调用恢复 panic，则从该
+  延迟函数返回后，外层函数继续执行剩余延迟调用，然后按上面的默认值规则
+  返回并恢复正常调用。
+- 未恢复的 panic 终止执行，错误标签为 `panic`，消息为 panic 消息，并包含
+  最近的调用栈（格式与运行时错误相同）。`unwrap`/`unwrapError` 的失败
+  也使用同一套语言级 panic 机制。
+- 本实现中，显式 `panic(...)` 以及 `unwrap`/`unwrapError` 的失败会启动
+  上述展开并执行 defer；其它虚拟机运行时错误（例如数组越界、除零、
+  调用空函数值等类型/资源检查失败）仍按普通运行时错误立即终止，不执行
+  defer。延迟调用调用空函数值会在展开期间触发 `panic`（空函数消息）。
+
 ## 6. 语句
 
 ### 6.1 块、空语句和表达式语句
@@ -817,7 +976,7 @@ if (x > 0) {
 | `**` | 底数为数值类型，指数为任意整数类型 | 与底数相同 | 负指数对整数底数是运行时错误；`real`/固定宽度浮点支持负指数 |
 | 一元 `-` | `int`、`real`、有符号固定宽度整数、`f32`/`f64` | 与操作数相同 | 无符号整数不能使用 |
 | `!` | bool | bool | |
-| `==`、`!=` | 同类型，或 `int` 与 `real` 混合 | bool | 字符串使用序号（ordinal）相等；数值按数值相等；浮点 `NaN != NaN`；类型值按结构类型比较；函数值按函数引用比较；数组暂不支持 |
+| `==`、`!=` | 同类型，或 `int` 与 `real` 混合 | bool | 字符串使用序号（ordinal）相等；数值按数值相等；浮点 `NaN != NaN`；类型值按结构类型比较；函数值按函数引用比较；`error` 按消息、`Result` 按状态和负载、`panicValue` 按状态和消息比较；数组暂不支持 |
 | `<`、`<=`、`>`、`>=` | 两个相同类型的数值或 `char`，或 `int` 与 `real` 混合 | bool | 至少一侧 `real` 时转换为 `real`；`char` 按码点比较 |
 | 逻辑与、逻辑或 | 两个 bool | bool | 短路求值，右侧只在需要时求值 |
 
@@ -850,6 +1009,9 @@ if (x > 0) {
 - 类型值 `type` 支持 `==`/`!=`，按它们表示的结构类型比较；不支持大小比较；
 - 函数值支持 `==`/`!=`，按函数引用比较（同一个顶层函数、同一个内置重载
   或同一个闭包环境中的同一匿名函数值相等）；
+- `error` 按错误消息比较；`Result<T>` 先比较 Ok/Err 状态，再比较负载
+  （数组负载按引用）；`panicValue` 按“无 panic”状态和消息比较，
+  `noPanic` 与任何 panic 值都不相等；
   支持 `typeof` 查询函数类型，但不支持大小比较或 `print`/`toString`；
 - 数组当前不支持 `==`/`!=`；需要比较数组内容时可以逐元素比较；
 - 相等比较两侧不能是 `int` 与 `bool` 等不兼容类型。
@@ -1011,8 +1173,11 @@ fn identity(value: typeof(sample)) -> typeof(sample) {
 
 当前实现提供一维可变长度数组 `T[]`、固定长度数组 `[T; N]`、函数类型
 数组、`type` 类型值与 `typeof` 类型表达式、函数类型、可逃逸闭包和一等
-函数值、内置函数值、用户函数重载、文件模块和 import，以及泛型函数；
-嵌套数组/二维数组、结构体、类、异常处理、泛型类型/接口/约束、用户定义
-运算符或交互式 REPL
-尚未开放。它们不属于当前已定稿范围；单次 `eval` 是 CLI 入口，不改变
-语言语法或引入会话状态。
+函数值、内置函数值、用户函数重载、文件模块和 import、泛型函数、
+`Result<T>`/`error` 以及 `defer`/`panic`/`recover`。
+嵌套数组/二维数组、结构体、类、用户定义的联合类型或泛型类型、接口/约束、
+用户定义运算符或交互式 REPL 尚未开放。它们不属于当前已定稿范围；
+`Result<T>` 是唯一内置泛型类型。其它虚拟机运行时错误（如数组越界、除零）
+仍按运行时错误终止，不进入语言级 panic/defer 展开；`panicValue` 目前只能
+通过 `==`/`!=` 与 `noPanic` 比较。单次 `eval` 是 CLI 入口，不改变语言
+语法或引入会话状态。

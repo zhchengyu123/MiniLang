@@ -82,14 +82,21 @@
 | 16 | `f64` |
 | 17 | `char` |
 | 20 | `type` |
+| 23 | `error` |
+| 25 | `panicValue` |
 
 数组标签 18/19 不是标量编码；数组类型可以按上述规则递归嵌套。解码器限制
 类型嵌套深度为 64 层。函数类型标签 21 后跟参数数量和每个参数的类型编码，
 最后是返回类型编码；参数类型必须是值类型，返回类型可以是 `void`。函数
 类型可以嵌套在参数/返回类型中。当前源语言开放可变长度数组 `T[]` 和固定
-长度数组 `[T; N]`，数组元素可以是标量类型或函数类型；函数类型数组使用
-类型值常量作为创建指令的元素类型描述符。嵌套数组由结构类型和字节码格式
-保留，供后续阶段使用。
+长度数组 `[T; N]`，数组元素可以是标量类型、`Result<T>` 或函数类型；
+函数类型数组和 `Result<T>` 数组使用类型值常量作为创建指令的元素类型
+描述符。嵌套数组由结构类型和字节码格式保留，供后续阶段使用。
+
+`Result<T>` 使用类型标签 24，后跟一个完整类型编码作为类型实参；类型实参
+必须是值类型。`error` 和 `panicValue` 使用标量编码 23 和 25。数组元素
+也可以是 `Result<T>`，此时使用类型值常量作为元素描述符。数组元素类型
+仍不能是 `void` 或另一个数组。
 
 泛型类型参数是编译器内部类型（TypeKind 22），没有字节码类型标签；泛型
 模板会在编译时单态化，模块中只能出现具体类型。模块校验会拒绝包含类型参数
@@ -97,12 +104,15 @@
 
 全局变量、函数参数、局部变量和返回值字段使用完整的递归类型编码。
 常量池只允许标量值（0..3、5..17 和 20）；其中 20 表示一等类型值。
+`Result<T>`、`error` 和 `panicValue` 的运行时值不能作为常量池常量。
 `void` 只能作为函数返回类型，数组不能作为常量。`type` 类型编码 20
 用于类型值本身，数组元素也可以使用它。类型值的负载可以是函数类型，
-使用标签 21 编码；函数值本身是运行时值，不是常量。
+使用标签 21 编码，也可以表示 `Result<T>`、`error` 和 `panicValue` 类型；
+函数值、Result 值、error 值和 panicValue 值本身是运行时值，不是常量。
 
 模块格式版本仍为 1；只含标量类型的旧模块使用相同的标量编码。数组类型
 使用新增的 18/19 标签；类型值类型使用 20 标签；函数类型使用 21 标签。
+`Result<T>` 使用 24 标签；`error`/`panicValue` 使用标量标签 23/25。
 
 ## 4. 常量池
 
@@ -189,7 +199,8 @@ f64: [u8 type=16][u64 bits]
 [u8 type=20][type encoding]
 ```
 
-- 类型值可以表示 `void`、数组类型、函数类型或 `type` 自身；
+- 类型值可以表示 `void`、数组类型、函数类型、`Result<T>`、`error`、
+  `panicValue` 或 `type` 自身；
 - 表示的类型必须通过类型编码校验；数组不能直接作为常量，但类型值可以
   表示数组类型；
 - 源程序中的类型值常量来自 `typeof(expr)` 对应的静态类型，操作数表达式
@@ -306,6 +317,17 @@ f64: [u8 type=16][u64 bits]
 | `0x34` | `array_repeat_type` | 1 | 按类型值常量创建重复元素数组；类型常量索引 |
 | `0x35` | `array_new_fixed_type` | 2 | 按类型值常量创建固定长度数组；类型常量索引、固定长度 |
 | `0x36` | `array_repeat_fixed_type` | 2 | 按类型值常量创建重复元素固定数组；类型常量索引、固定长度 |
+| `0x37` | `result_ok` | 0 | 把栈顶值包装为 `Result.Ok` |
+| `0x38` | `result_err` | 1 | 把栈顶 error 包装为 `Result.Err`；操作数是 Result 类型值常量索引 |
+| `0x39` | `result_is_ok` | 0 | 判断 Result 是否 Ok |
+| `0x3A` | `result_is_err` | 0 | 判断 Result 是否 Err |
+| `0x3B` | `result_unwrap` | 0 | 解包成功值；Err 时触发语言级 panic |
+| `0x3C` | `result_unwrap_error` | 0 | 解包错误值；Ok 时触发语言级 panic |
+| `0x3D` | `error_message` | 0 | 取得 error 的消息字符串 |
+| `0x3E` | `defer` | 1 | 注册延迟调用；操作数是实参数量，栈顶为函数值和实参 |
+| `0x3F` | `panic` | 0 | 弹出 string 并触发语言级 panic |
+| `0x40` | `recover` | 0 | 尝试恢复 panic，压入 `panicValue` |
+| `0x41` | `no_panic` | 0 | 压入 `noPanic` 值 |
 
 操作数语义：
 
@@ -333,8 +355,8 @@ f64: [u8 type=16][u64 bits]
   用户函数时，新调用帧的环境父链接指向该闭包捕获的环境；命名函数调用帧
   没有父环境。
 - `convert` 的目标必须是数值类型（`int`、`real`、`i8`..`i128`、
-  `u8`..`u128`、`f32`/`f64`）或 `char`；实际栈值能否转换由 VM 在运行时
-  检查。
+  `u8`..`u128`、`f32`/`f64`）、`char` 或 `error`；实际栈值能否转换由 VM
+  在运行时检查。`error` 只接受 `string` 源值。
 - `array_new` 的第一个操作数必须是合法标量值类型编码，第二个操作数是
   元素数量；它弹出栈顶按顺序排列的 `count` 个值，创建一个可变长度数组。
   `array_repeat` 的第一个操作数必须是合法标量值类型编码；栈顶依次是重复
@@ -358,10 +380,24 @@ f64: [u8 type=16][u64 bits]
 - `array_new_type`/`array_new_fixed_type` 的第一个操作数是常量池中一个
   `type` 值常量的索引，该类型值表示元素类型；第二个操作数是元素数量/
   固定长度。`array_repeat_type`/`array_repeat_fixed_type` 的第一个操作数
-  同样是元素类型常量索引。元素类型必须是非数组值类型，包括函数类型；
-  创建函数数组时元素值必须是匹配的函数值，固定长度数组的默认元素为
-  `null` 函数值。其余数组操作对函数数组同样适用，`contains`/`indexOf`
-  按函数值引用相等比较。
+  同样是元素类型常量索引。元素类型必须是非数组值类型，包括函数类型和
+  `Result<T>`；创建这些数组时元素值必须匹配元素类型，固定长度数组的
+  默认元素为对应类型的默认值。其余数组操作对函数数组和 Result 数组同样
+  适用，`contains`/`indexOf` 按值相等规则比较（函数按引用，Result 按状态
+  和负载）。`array_new`/`array_repeat`/固定数组指令的标量元素编码还包括
+  `error`（23）和 `panicValue`（25）。
+- `result_ok` 的栈效果是 `[value] -> [Result]`；`result_err` 的栈效果是
+  `[error] -> [Result]`，其类型常量必须是一个 `Result<T>` 类型值。
+  `result_is_ok`/`result_is_err` 的栈效果是 `[Result] -> [bool]`；
+  `result_unwrap` 压入成功值，`result_unwrap_error` 压入 error，失败时
+  触发语言级 panic。`error_message` 的栈效果是 `[error] -> [string]`。
+- `defer` 的栈布局与间接调用相同但目标在前：
+  `[functionValue, arg0, ..., argN-1] -> []`。它把函数值和实参保存到当前
+  调用帧的延迟列表，不立即调用；延迟列表按后进先出在返回、panic 展开等
+  时机执行。`panic` 的栈效果是 `[string] -> []`，随后开始语言级展开；
+  `recover` 在直接由延迟调用上下文中调用且存在活动 panic 时清除 panic
+  并压入该 panic 值，否则压入 `noPanic`；`no_panic` 压入 `noPanic`。
+  未恢复的 panic 最终以运行时错误的形式报告，错误标签为 `panic`。
 - 数组是运行时引用值；旧式 `array_new`/`array_repeat`/`array_new_fixed`/
   `array_repeat_fixed` 的标量类型编码只用于标量元素类型，函数元素类型
   必须使用上面的 `*_type` 指令。嵌套数组的创建指令留到后续阶段。
@@ -448,11 +484,14 @@ for each function in function table order:
 
 - `BytecodeSerializer.Serialize` 在写入前调用 `ModuleValidator.Validate`；
 - `BytecodeSerializer.Deserialize` 读取后也调用 `ModuleValidator.Validate`；
-- 模块校验还要求：常量类型为值类型、有限非零实常量的有效数字位数不超过
-  模块精度、类型值常量的负载是有效类型（可包含函数类型）、全局名唯一、函数名唯一、
+- 模块校验还要求：常量类型为可序列化的标量值类型（不能是 `Result<T>`、
+  `error`、`panicValue` 或数组）、有限非零实常量的有效数字位数不超过
+  模块精度、类型值常量的负载是有效类型（可包含函数类型、`Result<T>`、
+  `error` 和 `panicValue`）、全局名唯一、函数名唯一、
   参数/局部变量名在函数内唯一且都符合 `IdentifierRules`；
 - 模块类型（常量、全局变量、函数参数/返回/局部变量、类型值负载）不能
   包含泛型类型参数；
+- `result_err` 的常量必须指向一个 `Result<T>` 类型值常量；
 - 数组不能作为常量；`array_new`/`array_repeat`/`array_new_fixed`/
   `array_repeat_fixed` 的元素类型操作数必须是标量值类型编码，包含
   `type`（代码 20）；`array_new_type`/`array_repeat_type`/

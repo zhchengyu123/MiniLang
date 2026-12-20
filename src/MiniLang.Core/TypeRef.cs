@@ -4,7 +4,8 @@ namespace MiniLang.Core;
 /// 类型种类。标量值类型的数值与 .mlbc 中的类型编码保持一致：
 /// 0 = int，1 = real，2 = bool，3 = string，4 = void，5..17 = 固定宽度类型和 char，
 /// 18 = 数组；19 保留给固定长度数组编码；20 = 一等类型值类型；
-/// 21 = 函数类型；22 = 泛型类型参数（只存在于编译器模板中）。
+/// 21 = 函数类型；22 = 泛型类型参数（只存在于编译器模板中）；
+/// 23 = error；24 = Result；25 = panicValue。
 /// </summary>
 public enum TypeKind
 {
@@ -37,7 +38,16 @@ public enum TypeKind
     Function = 21,
 
     /// <summary>泛型类型参数；只存在于编译器的泛型模板中，不能写入字节码。</summary>
-    TypeParameter = 22
+    TypeParameter = 22,
+
+    /// <summary>错误值类型。</summary>
+    Error = 23,
+
+    /// <summary>内置泛型 Result&lt;T&gt; 联合类型。</summary>
+    Result = 24,
+
+    /// <summary>panic/recover 值类型；带“无 panic”状态。</summary>
+    PanicValue = 25
 }
 
 /// <summary>
@@ -126,13 +136,15 @@ public sealed record TypeRef
         TypeRef? elementType = null,
         int? fixedLength = null,
         FunctionTypeInfo? functionType = null,
-        string? typeParameterName = null)
+        string? typeParameterName = null,
+        TypeRef? resultTypeArgument = null)
     {
         Kind = kind;
         ElementType = elementType;
         FixedLength = fixedLength;
         FunctionType = functionType;
         TypeParameterName = typeParameterName;
+        ResultTypeArgument = resultTypeArgument;
     }
 
     public TypeKind Kind { get; }
@@ -148,6 +160,9 @@ public sealed record TypeRef
 
     /// <summary>泛型类型参数名；非类型参数为 null。</summary>
     public string? TypeParameterName { get; }
+
+    /// <summary>Result&lt;T&gt; 的类型实参；其它类型为 null。</summary>
+    public TypeRef? ResultTypeArgument { get; }
 
     /// <summary>是否为数组类型。</summary>
     public bool IsArray => Kind == TypeKind.Array;
@@ -165,6 +180,15 @@ public sealed record TypeRef
 
     /// <summary>是否为泛型类型参数。</summary>
     public bool IsTypeParameter => Kind == TypeKind.TypeParameter;
+
+    /// <summary>是否为 error 类型。</summary>
+    public bool IsError => Kind == TypeKind.Error;
+
+    /// <summary>是否为 Result&lt;T&gt; 类型。</summary>
+    public bool IsResult => Kind == TypeKind.Result;
+
+    /// <summary>是否为 panicValue 类型。</summary>
+    public bool IsPanicValue => Kind == TypeKind.PanicValue;
 
     public static TypeRef Int { get; } = new(TypeKind.Int);
 
@@ -205,6 +229,12 @@ public sealed record TypeRef
     /// <summary>一等类型值（typeof 的结果）的类型。</summary>
     public static TypeRef Type { get; } = new(TypeKind.Type);
 
+    /// <summary>error 值类型。</summary>
+    public static TypeRef Error { get; } = new(TypeKind.Error);
+
+    /// <summary>panic/recover 值类型。</summary>
+    public static TypeRef PanicValue { get; } = new(TypeKind.PanicValue);
+
     /// <summary>创建泛型类型参数。</summary>
     public static TypeRef TypeParameterOf(string name)
     {
@@ -221,6 +251,23 @@ public sealed record TypeRef
         return new TypeRef(
             TypeKind.TypeParameter,
             typeParameterName: name);
+    }
+
+    /// <summary>创建 Result&lt;T&gt; 类型；T 必须是值类型。</summary>
+    public static TypeRef ResultOf(TypeRef valueType)
+    {
+        ArgumentNullException.ThrowIfNull(valueType);
+
+        if (!TypeRefInfo.IsValueType(valueType))
+        {
+            throw new ArgumentException(
+                "Result 的类型实参必须是值类型。",
+                nameof(valueType));
+        }
+
+        return new TypeRef(
+            TypeKind.Result,
+            resultTypeArgument: valueType);
     }
 
     /// <summary>创建函数类型；参数必须是值类型，返回类型可以是 void。</summary>

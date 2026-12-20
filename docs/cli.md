@@ -76,6 +76,8 @@ minilang run examples/closures.ml
 minilang run examples/function_arrays.ml
 minilang run examples/modules/main.ml
 minilang run examples/generics.ml
+minilang run examples/result.ml
+minilang run examples/exceptions.ml
 ```
 
 ### 2.2 `check`
