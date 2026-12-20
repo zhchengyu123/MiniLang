@@ -1,8 +1,6 @@
 using MiniLang.Core.Bytecode;
 using MiniLang.Compiler.CodeGeneration;
-using MiniLang.Compiler.Lexing;
 using MiniLang.Compiler.Semantics;
-using MiniLang.Compiler.Syntax;
 
 namespace MiniLang.Compiler;
 
@@ -24,13 +22,10 @@ public static class MiniLangCompiler
 
         CompileOptions normalized = NormalizeOptions(options);
 
-        var lexer = new Lexer(source, normalized.FilePath);
-        List<Token> tokens = lexer.Tokenize();
+        var loader = new ModuleLoader(normalized);
+        LoadedProgram program = loader.Load(source);
 
-        var parser = new Parser(tokens);
-        CompilationUnit unit = parser.ParseCompilationUnit();
-
-        var binder = new Binder(unit, normalized);
+        var binder = new Binder(program, normalized);
         binder.Bind();
 
         var codeGenerator = new CodeGenerator(binder, normalized);

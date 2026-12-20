@@ -32,9 +32,25 @@ internal sealed class Parser
     public CompilationUnit ParseCompilationUnit()
     {
         var items = new List<TopLevelItem>();
+        bool seenNonImport = false;
 
         while (!Check(TokenKind.EndOfFile))
         {
+            if (Check(TokenKind.Import))
+            {
+                if (seenNonImport)
+                {
+                    throw Error(
+                        Current,
+                        "import 语句必须位于文件开头、其他声明或语句之前。");
+                }
+
+                items.Add(ParseImportDeclaration());
+                continue;
+            }
+
+            seenNonImport = true;
+
             if (Check(TokenKind.Fn))
             {
                 items.Add(ParseFunctionDeclaration());
@@ -51,6 +67,30 @@ internal sealed class Parser
         }
 
         return new CompilationUnit(items, Current.Location);
+    }
+
+    private ImportDeclaration ParseImportDeclaration()
+    {
+        Token importToken = Advance();
+        Token pathToken = Expect(
+            TokenKind.StringLiteral,
+            "import 语句需要一个字符串路径。");
+
+        Expect(
+            TokenKind.Semicolon,
+            "import 语句后需要 ';'。");
+
+        if (string.IsNullOrWhiteSpace(pathToken.StringValue))
+        {
+            throw Error(
+                pathToken,
+                "import 路径不能为空。");
+        }
+
+        return new ImportDeclaration(
+            importToken.Location,
+            pathToken.StringValue!,
+            pathToken.Location);
     }
 
     private FunctionDeclaration ParseFunctionDeclaration()
@@ -391,7 +431,8 @@ internal sealed class Parser
                 ? new AssignmentStatement(
                     identifier.Location,
                     identifier.Name,
-                    value)
+                    value,
+                    identifier.Qualifier)
                 : new IndexAssignmentStatement(
                     expression.Location,
                     (IndexExpression)expression,
@@ -815,11 +856,24 @@ internal sealed class Parser
 
     private Expression ParseIdentifierOrCall()
     {
-        Token name = Advance();
+        Token first = Advance();
+        Token name = first;
+        string? qualifier = null;
+
+        if (Match(TokenKind.Dot))
+        {
+            qualifier = first.Text;
+            name = Expect(
+                TokenKind.Identifier,
+                "'.' 后需要模块成员名。");
+        }
 
         if (!Match(TokenKind.LeftParen))
         {
-            return new IdentifierExpression(name.Location, name.Text);
+            return new IdentifierExpression(first.Location, name.Text)
+            {
+                Qualifier = qualifier
+            };
         }
 
         var arguments = new List<Expression>();
@@ -838,9 +892,10 @@ internal sealed class Parser
             "函数调用需要 ')'。");
 
         return new CallExpression(
-            name.Location,
+            first.Location,
             name.Text,
-            arguments);
+            arguments,
+            qualifier);
     }
 
     private Expression ParseConversion()

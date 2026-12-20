@@ -23,6 +23,7 @@ internal sealed class CodeGenerator
     private readonly Binder _binder;
     private readonly CompileOptions _options;
     private readonly ConstantPool _constants = new();
+    private IReadOnlyDictionary<string, int>? _debugFileIds;
     private FunctionCodeBuilder? _currentFunction;
     private Stack<LoopContext> _loopStack = new();
 
@@ -38,9 +39,29 @@ internal sealed class CodeGenerator
     public BytecodeModule Generate()
     {
         bool includeDebugInfo = _options.IncludeDebugInfo;
-        string filePath = string.IsNullOrEmpty(_options.FilePath)
-            ? "<source>"
-            : _options.FilePath;
+        string[] debugFiles = Array.Empty<string>();
+
+        if (includeDebugInfo)
+        {
+            var files = new List<string>();
+            AddDebugFile(files, _binder.EntryModule.FilePath);
+
+            foreach (SourceModule sourceModule in _binder.Modules)
+            {
+                if (!sourceModule.IsEntry)
+                {
+                    AddDebugFile(files, sourceModule.FilePath);
+                }
+            }
+
+            debugFiles = files.ToArray();
+            _debugFileIds = debugFiles
+                .Select((path, index) => (path, index))
+                .ToDictionary(
+                    item => item.path,
+                    item => item.index,
+                    StringComparer.Ordinal);
+        }
 
         var functions = new List<FunctionInfo>();
         var functionSpans = new List<IReadOnlyList<DebugSpan>>();
@@ -65,7 +86,7 @@ internal sealed class CodeGenerator
         }
 
         DebugInfo? debugInfo = includeDebugInfo
-            ? new DebugInfo(new[] { filePath }, functionSpans)
+            ? new DebugInfo(debugFiles, functionSpans)
             : null;
 
         GlobalInfo[] globals = _binder.Globals
@@ -84,12 +105,25 @@ internal sealed class CodeGenerator
         return module;
     }
 
+    private static void AddDebugFile(
+        List<string> files,
+        string path)
+    {
+        if (!files.Contains(path, StringComparer.Ordinal))
+        {
+            files.Add(path);
+        }
+    }
+
     private FunctionCodeResult GenerateFunctionCode(
         FunctionSymbol symbol,
         bool includeDebugInfo,
         bool isEntryFunction)
     {
-        var builder = new FunctionCodeBuilder(symbol, includeDebugInfo);
+        var builder = new FunctionCodeBuilder(
+            symbol,
+            includeDebugInfo,
+            _debugFileIds);
         _currentFunction = builder;
         _loopStack = new Stack<LoopContext>();
 
@@ -129,10 +163,41 @@ internal sealed class CodeGenerator
 
     private void GenerateTopLevelCode()
     {
-        foreach (TopLevelItem item in _binder.Unit.Items)
+        foreach (SourceModule module in _binder.Modules)
+        {
+            if (module.IsEntry)
+            {
+                continue;
+            }
+
+            foreach (TopLevelItem item in module.Unit.Items)
+            {
+                switch (item)
+                {
+                    case ImportDeclaration:
+                    case FunctionDeclaration:
+                        break;
+
+                    case GlobalVariableDeclaration global:
+                        GenerateGlobalVariable(global);
+                        break;
+
+                    case TopLevelStatementItem:
+                        throw new InvalidOperationException(
+                            "导入模块不能包含顶层执行语句。");
+
+                    default:
+                        throw new InvalidOperationException(
+                            "未知的顶层语法节点。");
+                }
+            }
+        }
+
+        foreach (TopLevelItem item in _binder.EntryModule.Unit.Items)
         {
             switch (item)
             {
+                case ImportDeclaration:
                 case FunctionDeclaration:
                     break;
 
@@ -1303,15 +1368,18 @@ internal sealed class CodeGenerator
     private sealed class FunctionCodeBuilder
     {
         private readonly bool _includeDebugInfo;
+        private readonly IReadOnlyDictionary<string, int>? _fileIds;
         private readonly List<(int InstructionIndex, Label Label)> _jumpFixups =
             new();
 
         public FunctionCodeBuilder(
             FunctionSymbol symbol,
-            bool includeDebugInfo)
+            bool includeDebugInfo,
+            IReadOnlyDictionary<string, int>? fileIds)
         {
             Symbol = symbol;
             _includeDebugInfo = includeDebugInfo;
+            _fileIds = fileIds;
         }
 
         public FunctionSymbol Symbol { get; }
@@ -1331,9 +1399,19 @@ internal sealed class CodeGenerator
 
             if (_includeDebugInfo)
             {
+                int fileId = 0;
+
+                if (_fileIds is not null &&
+                    _fileIds.TryGetValue(
+                        location.FilePath,
+                        out int mappedFileId))
+                {
+                    fileId = mappedFileId;
+                }
+
                 Spans.Add(new DebugSpan(
                     index,
-                    0,
+                    fileId,
                     location.Line,
                     location.Column,
                     location.Offset));

@@ -24,6 +24,7 @@ internal enum TokenKind
     False,
     TypeKeyword,
     TypeOf,
+    Import,
 
     // 运算符与标点
     Plus,
@@ -51,5 +52,6 @@ internal enum TokenKind
     Comma,
     Colon,
     Semicolon,
+    Dot,
     Arrow
 }

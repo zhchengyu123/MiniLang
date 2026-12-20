@@ -29,6 +29,7 @@ internal sealed class Lexer
             ["true"] = TokenKind.True,
             ["false"] = TokenKind.False,
             ["typeof"] = TokenKind.TypeOf,
+            ["import"] = TokenKind.Import,
         };
 
     private readonly string _source;
@@ -86,10 +87,12 @@ internal sealed class Lexer
             {
                 if (!IsDigit(Peek(1)))
                 {
-                    throw Error(start, "无法识别的字符 '.'。");
+                    token = ReadOperator(start);
                 }
-
-                token = ReadNumber(start);
+                else
+                {
+                    token = ReadNumber(start);
+                }
             }
             else if (current == '"')
             {
@@ -621,6 +624,9 @@ internal sealed class Lexer
                 }
 
                 throw Error(start, "单个 '|' 不是合法运算符。");
+
+            case '.':
+                return MakeToken(TokenKind.Dot, start);
 
             case '(':
                 return MakeToken(TokenKind.LeftParen, start);

@@ -59,6 +59,9 @@ minilang help
 - `--max-stack N` 设置最大操作数栈元素数（默认 100000）；
 - `--max-array-length N` 设置单个数组的最大元素数（默认 1000000）；
 - 程序 `print` 的输出写入标准输出。
+- 源文件中的 `import` 路径相对于该源文件所在目录解析；导入文件会一起
+  编译进单个 `.mlbc` 模块。`eval` 没有源文件路径，其 `import` 路径相对于
+  当前工作目录解析。
 
 ```powershell
 minilang run examples/hello.ml
@@ -71,6 +74,7 @@ minilang run examples/type_values.ml
 minilang run examples/functions.ml
 minilang run examples/closures.ml
 minilang run examples/function_arrays.ml
+minilang run examples/modules/main.ml
 ```
 
 ### 2.2 `check`

@@ -101,6 +101,23 @@ internal sealed class TopLevelStatementItem : TopLevelItem
     public Statement Statement { get; }
 }
 
+internal sealed class ImportDeclaration : TopLevelItem
+{
+    public ImportDeclaration(
+        SourceLocation location,
+        string path,
+        SourceLocation pathLocation)
+        : base(location)
+    {
+        Path = path;
+        PathLocation = pathLocation;
+    }
+
+    public string Path { get; }
+
+    public SourceLocation PathLocation { get; }
+}
+
 internal sealed class ParameterSyntax : AstNode
 {
     public ParameterSyntax(
@@ -323,14 +340,18 @@ internal sealed class AssignmentStatement : Statement
     public AssignmentStatement(
         SourceLocation location,
         string name,
-        Expression value)
+        Expression value,
+        string? qualifier = null)
         : base(location)
     {
         Name = name;
         Value = value;
+        Qualifier = qualifier;
     }
 
     public string Name { get; }
+
+    public string? Qualifier { get; }
 
     public Expression Value { get; }
 
@@ -463,6 +484,8 @@ internal sealed class IdentifierExpression : Expression
 
     public string Name { get; }
 
+    public string? Qualifier { get; set; }
+
     public VariableSymbol? Symbol { get; set; }
 
     public int CaptureDepth { get; set; }
@@ -550,16 +573,20 @@ internal sealed class CallExpression : Expression
     public CallExpression(
         SourceLocation location,
         string name,
-        IReadOnlyList<Expression> arguments)
+        IReadOnlyList<Expression> arguments,
+        string? qualifier = null)
         : base(location)
     {
         ArgumentNullException.ThrowIfNull(arguments);
 
         Name = name;
         Arguments = arguments.ToArray();
+        Qualifier = qualifier;
     }
 
     public string Name { get; }
+
+    public string? Qualifier { get; }
 
     public IReadOnlyList<Expression> Arguments { get; }
 

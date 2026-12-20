@@ -44,30 +44,40 @@ internal sealed class Binder
                 .Concat(ArrayIntrinsicsByName.Keys),
             StringComparer.Ordinal);
 
-    private readonly CompilationUnit _unit;
+    private readonly SourceModule _entryModule;
+    private readonly IReadOnlyList<SourceModule> _modules;
+    private readonly Dictionary<SourceModule, ModuleBinding> _moduleBindings =
+        new();
     private readonly RealContext _realContext;
-    private readonly Dictionary<string, List<FunctionSymbol>> _functionsByName =
-        new(StringComparer.Ordinal);
     private readonly List<FunctionSymbol> _functions = new();
-    private readonly Dictionary<string, GlobalVariableSymbol> _globalsByName =
-        new(StringComparer.Ordinal);
     private readonly List<GlobalVariableSymbol> _globals = new();
     private readonly Dictionary<int, HashSet<int>> _callEdges = new();
     private FunctionSymbol? _entryFunction;
     private int _typeQueryDepth;
     private FunctionContext? _context;
+    private ModuleBinding? _currentModule;
 
-    public Binder(CompilationUnit unit, CompileOptions options)
+    public Binder(LoadedProgram program, CompileOptions options)
     {
-        ArgumentNullException.ThrowIfNull(unit);
+        ArgumentNullException.ThrowIfNull(program);
         ArgumentNullException.ThrowIfNull(options);
 
-        _unit = unit;
+        _entryModule = program.Entry;
+        _modules = program.InitializationOrder;
         _realContext = new RealContext(options.Precision);
+
+        foreach (SourceModule module in _modules)
+        {
+            _moduleBindings.Add(module, new ModuleBinding(module));
+        }
     }
 
     /// <summary>完整语法树，带有绑定阶段写入的注解。</summary>
-    public CompilationUnit Unit => _unit;
+    public CompilationUnit Unit => _entryModule.Unit;
+
+    public SourceModule EntryModule => _entryModule;
+
+    public IReadOnlyList<SourceModule> Modules => _modules;
 
     /// <summary>隐式入口函数 $script。</summary>
     public FunctionSymbol EntryFunction =>
@@ -96,25 +106,40 @@ internal sealed class Binder
 
         try
         {
-            foreach (TopLevelItem item in _unit.Items)
+            foreach (SourceModule module in _modules)
             {
-                switch (item)
+                _currentModule = _moduleBindings[module];
+
+                foreach (TopLevelItem item in module.Unit.Items)
                 {
-                    case FunctionDeclaration function:
-                        BindFunction(function);
-                        break;
+                    switch (item)
+                    {
+                        case ImportDeclaration:
+                            break;
 
-                    case GlobalVariableDeclaration global:
-                        BindGlobalVariable(global);
-                        break;
+                        case FunctionDeclaration function:
+                            BindFunction(function);
+                            break;
 
-                    case TopLevelStatementItem statement:
-                        BindStatement(statement.Statement);
-                        break;
+                        case GlobalVariableDeclaration global:
+                            BindGlobalVariable(global);
+                            break;
 
-                    default:
-                        throw new InvalidOperationException(
-                            "未知的顶层语法节点。");
+                        case TopLevelStatementItem statement:
+                            if (!module.IsEntry)
+                            {
+                                throw Error(
+                                    statement.Location,
+                                    "导入模块只允许函数声明、全局变量声明和 import，不能包含顶层执行语句。");
+                            }
+
+                            BindStatement(statement.Statement);
+                            break;
+
+                        default:
+                            throw new InvalidOperationException(
+                                "未知的顶层语法节点。");
+                    }
                 }
             }
         }
@@ -133,7 +158,7 @@ internal sealed class Binder
             "$script",
             "$script",
             0,
-            _unit.EndLocation,
+            _entryModule.Unit.EndLocation,
             TypeRef.Void,
             Array.Empty<TypeRef>(),
             Array.Empty<string>(),
@@ -142,70 +167,77 @@ internal sealed class Binder
 
         _functions.Add(_entryFunction);
 
-        var functionNameCounts =
-            new Dictionary<string, int>(StringComparer.Ordinal);
-
-        foreach (TopLevelItem item in _unit.Items)
+        foreach (SourceModule module in _modules)
         {
-            if (item is not FunctionDeclaration declaration)
+            ModuleBinding binding = _moduleBindings[module];
+            var functionNameCounts =
+                new Dictionary<string, int>(StringComparer.Ordinal);
+
+            foreach (TopLevelItem item in module.Unit.Items)
             {
-                continue;
-            }
+                if (item is not FunctionDeclaration declaration)
+                {
+                    continue;
+                }
 
-            if (IsReservedName(declaration.Name))
-            {
-                throw Error(
-                    declaration.NameLocation,
-                    "函数名 '" + declaration.Name +
-                    "' 是保留的内置函数名。");
-            }
+                if (IsReservedName(declaration.Name))
+                {
+                    throw Error(
+                        declaration.NameLocation,
+                        "函数名 '" + declaration.Name +
+                        "' 是保留的内置函数名。");
+                }
 
-            functionNameCounts.TryGetValue(
-                declaration.Name,
-                out int count);
-            functionNameCounts[declaration.Name] = count + 1;
-        }
-
-        var functionNameOrdinals =
-            new Dictionary<string, int>(StringComparer.Ordinal);
-        int nextFunctionId = 1;
-
-        foreach (TopLevelItem item in _unit.Items)
-        {
-            if (item is not FunctionDeclaration declaration)
-            {
-                continue;
-            }
-
-            functionNameOrdinals.TryGetValue(
-                declaration.Name,
-                out int ordinal);
-            ordinal++;
-            functionNameOrdinals[declaration.Name] = ordinal;
-
-            string moduleName =
-                functionNameCounts[declaration.Name] > 1
-                    ? declaration.Name + "$" + ordinal
-                    : declaration.Name;
-            FunctionSymbol symbol = CreateFunctionSymbol(
-                declaration,
-                declaration.Name,
-                moduleName,
-                nextFunctionId);
-
-            if (!_functionsByName.TryGetValue(
+                functionNameCounts.TryGetValue(
                     declaration.Name,
-                    out List<FunctionSymbol>? overloads))
-            {
-                overloads = new List<FunctionSymbol>();
-                _functionsByName.Add(
-                    declaration.Name,
-                    overloads);
+                    out int count);
+                functionNameCounts[declaration.Name] = count + 1;
             }
 
-            overloads.Add(symbol);
-            _functions.Add(symbol);
-            nextFunctionId++;
+            var functionNameOrdinals =
+                new Dictionary<string, int>(StringComparer.Ordinal);
+            int nextFunctionId = _functions.Count;
+
+            foreach (TopLevelItem item in module.Unit.Items)
+            {
+                if (item is not FunctionDeclaration declaration)
+                {
+                    continue;
+                }
+
+                functionNameOrdinals.TryGetValue(
+                    declaration.Name,
+                    out int ordinal);
+                ordinal++;
+                functionNameOrdinals[declaration.Name] = ordinal;
+
+                string baseName = module.IsEntry
+                    ? declaration.Name
+                    : module.Name + "$" + declaration.Name;
+                string moduleName =
+                    functionNameCounts[declaration.Name] > 1
+                        ? baseName + "$" + ordinal
+                        : baseName;
+                FunctionSymbol symbol = CreateFunctionSymbol(
+                    declaration,
+                    declaration.Name,
+                    moduleName,
+                    nextFunctionId);
+
+                if (!binding.FunctionsByName.TryGetValue(
+                        declaration.Name,
+                        out List<FunctionSymbol>? overloads))
+                {
+                    overloads = new List<FunctionSymbol>();
+                    binding.FunctionsByName.Add(
+                        declaration.Name,
+                        overloads);
+                }
+
+                overloads.Add(symbol);
+                _functions.Add(symbol);
+                nextFunctionId++;
+            }
         }
     }
 
@@ -291,7 +323,12 @@ internal sealed class Binder
 
         ValidateVariableName(syntax.Name, syntax.NameLocation);
 
-        if (_globalsByName.ContainsKey(syntax.Name))
+        ModuleBinding module =
+            _currentModule ??
+            throw new InvalidOperationException(
+                "全局变量绑定缺少当前模块。");
+
+        if (module.GlobalsByName.ContainsKey(syntax.Name))
         {
             throw Error(
                 syntax.NameLocation,
@@ -299,13 +336,16 @@ internal sealed class Binder
         }
 
         TypeRef variableType = BindVariableType(syntax);
+        string internalName = module.Source.IsEntry
+            ? syntax.Name
+            : module.Source.Name + "$" + syntax.Name;
         var symbol = new GlobalVariableSymbol(
-            syntax.Name,
+            internalName,
             variableType,
             _globals.Count);
 
         _globals.Add(symbol);
-        _globalsByName.Add(syntax.Name, symbol);
+        module.GlobalsByName.Add(syntax.Name, symbol);
         declaration.Symbol = symbol;
     }
 
@@ -562,24 +602,29 @@ internal sealed class Binder
 
     private void ValidateOverloadSignatures()
     {
-        foreach (KeyValuePair<string, List<FunctionSymbol>> pair in
-                 _functionsByName)
+        foreach (SourceModule module in _modules)
         {
-            List<FunctionSymbol> overloads = pair.Value;
+            ModuleBinding binding = _moduleBindings[module];
 
-            for (int left = 0; left < overloads.Count; left++)
+            foreach (KeyValuePair<string, List<FunctionSymbol>> pair in
+                     binding.FunctionsByName)
             {
-                for (int right = left + 1;
-                     right < overloads.Count;
-                     right++)
+                List<FunctionSymbol> overloads = pair.Value;
+
+                for (int left = 0; left < overloads.Count; left++)
                 {
-                    if (overloads[left].ParameterTypes.SequenceEqual(
-                            overloads[right].ParameterTypes))
+                    for (int right = left + 1;
+                         right < overloads.Count;
+                         right++)
                     {
-                        throw Error(
-                            overloads[right].Location,
-                            "函数 '" + pair.Key +
-                            "' 的重载参数类型重复；不能只根据返回类型重载函数。");
+                        if (overloads[left].ParameterTypes.SequenceEqual(
+                                overloads[right].ParameterTypes))
+                        {
+                            throw Error(
+                                overloads[right].Location,
+                                "函数 '" + pair.Key +
+                                "' 的重载参数类型重复；不能只根据返回类型重载函数。");
+                        }
                     }
                 }
             }
@@ -875,11 +920,43 @@ internal sealed class Binder
 
     private void BindAssignmentStatement(AssignmentStatement statement)
     {
-        VariableAccess? access = LookupVariable(statement.Name);
+        VariableAccess? access;
+
+        if (statement.Qualifier is not null)
+        {
+            ModuleBinding module = ResolveImportedModule(
+                statement.Qualifier,
+                statement.Location);
+
+            if (!module.GlobalsByName.TryGetValue(
+                    statement.Name,
+                    out GlobalVariableSymbol? qualifiedGlobal))
+            {
+                if (module.FunctionsByName.ContainsKey(statement.Name))
+                {
+                    throw Error(
+                        statement.Location,
+                        "不能给模块 '" + statement.Qualifier +
+                        "' 的函数名 '" + statement.Name + "' 赋值。");
+                }
+
+                throw Error(
+                    statement.Location,
+                    "模块 '" + statement.Qualifier +
+                    "' 没有变量 '" + statement.Name + "'。");
+            }
+
+            access = new VariableAccess(qualifiedGlobal, 0);
+        }
+        else
+        {
+            access = LookupVariable(statement.Name);
+        }
 
         if (access is null)
         {
-            if (_functionsByName.ContainsKey(statement.Name))
+            if (_currentModule is not null &&
+                _currentModule.FunctionsByName.ContainsKey(statement.Name))
             {
                 throw Error(
                     statement.Location,
@@ -1386,6 +1463,40 @@ internal sealed class Binder
         IdentifierExpression expression,
         TypeRef? expectedType)
     {
+        if (expression.Qualifier is not null)
+        {
+            ModuleBinding module = ResolveImportedModule(
+                expression.Qualifier,
+                expression.Location);
+
+            if (module.GlobalsByName.TryGetValue(
+                    expression.Name,
+                    out GlobalVariableSymbol? global))
+            {
+                expression.Symbol = global;
+                expression.CaptureDepth = 0;
+                return global.Type;
+            }
+
+            if (module.FunctionsByName.TryGetValue(
+                    expression.Name,
+                    out List<FunctionSymbol>? qualifiedOverloads))
+            {
+                FunctionSymbol function =
+                    ResolveUserFunctionReference(
+                        expression,
+                        qualifiedOverloads,
+                        expectedType);
+                expression.UserFunction = function;
+                return FunctionTypeOf(function);
+            }
+
+            throw Error(
+                expression.Location,
+                "模块 '" + expression.Qualifier +
+                "' 没有变量或函数 '" + expression.Name + "'。");
+        }
+
         VariableAccess? access = LookupVariable(expression.Name);
 
         if (access is not null)
@@ -1395,7 +1506,8 @@ internal sealed class Binder
             return access.Value.Symbol.Type;
         }
 
-        if (_functionsByName.TryGetValue(
+        if (_currentModule is not null &&
+            _currentModule.FunctionsByName.TryGetValue(
                 expression.Name,
                 out List<FunctionSymbol>? userOverloads))
         {
@@ -1765,6 +1877,11 @@ internal sealed class Binder
 
     private TypeRef BindCallExpression(CallExpression expression)
     {
+        if (expression.Qualifier is not null)
+        {
+            return BindQualifiedCallExpression(expression);
+        }
+
         if (ArrayIntrinsicsByName.TryGetValue(
                 expression.Name,
                 out ArrayIntrinsic intrinsic))
@@ -1777,7 +1894,8 @@ internal sealed class Binder
                 intrinsicArgumentTypes);
         }
 
-        if (_functionsByName.TryGetValue(
+        if (_currentModule is not null &&
+            _currentModule.FunctionsByName.TryGetValue(
                 expression.Name,
                 out List<FunctionSymbol>? overloads))
         {
@@ -1801,53 +1919,95 @@ internal sealed class Binder
 
         if (access is not null)
         {
-            VariableSymbol variable = access.Value.Symbol;
-
-            if (!variable.Type.IsFunction)
-            {
-                throw Error(
-                    expression.Location,
-                    "变量 '" + expression.Name +
-                    "' 不是函数类型，不能调用。");
-            }
-
-            FunctionTypeInfo functionType =
-                variable.Type.FunctionType ??
-                throw new InvalidOperationException(
-                    "函数类型缺少函数签名。");
-            TypeRef?[] expectedTypes = functionType.ParameterTypes
-                .Select(type => (TypeRef?)type)
-                .ToArray();
-            TypeRef[] argumentTypes =
-                BindCallArguments(expression, expectedTypes);
-
-            for (int index = 0;
-                 index < argumentTypes.Length;
-                 index++)
-            {
-                TypeRef parameterType =
-                    functionType.ParameterTypes[index];
-
-                if (!CanConvert(argumentTypes[index], parameterType))
-                {
-                    throw Error(
-                        expression.Arguments[index].Location,
-                        "第 " + (index + 1) + " 个实参类型 " +
-                        TypeName(argumentTypes[index]) +
-                        " 不能转换为函数值参数类型 " +
-                        TypeName(parameterType) + "。");
-                }
-            }
-
-            expression.IndirectVariable = variable;
-            expression.IndirectCaptureDepth =
-                access.Value.CaptureDepth;
-            return functionType.ReturnType;
+            return BindIndirectVariableCall(
+                expression,
+                access.Value);
         }
 
         throw Error(
             expression.Location,
             "未定义的函数 '" + expression.Name + "'。");
+    }
+
+    private TypeRef BindQualifiedCallExpression(
+        CallExpression expression)
+    {
+        string qualifier =
+            expression.Qualifier ??
+            throw new InvalidOperationException(
+                "限定调用缺少模块名。");
+        ModuleBinding module = ResolveImportedModule(
+            qualifier,
+            expression.Location);
+
+        if (module.FunctionsByName.TryGetValue(
+                expression.Name,
+                out List<FunctionSymbol>? overloads))
+        {
+            return BindUserFunctionCall(expression, overloads);
+        }
+
+        if (module.GlobalsByName.TryGetValue(
+                expression.Name,
+                out GlobalVariableSymbol? global))
+        {
+            return BindIndirectVariableCall(
+                expression,
+                new VariableAccess(global, 0));
+        }
+
+        throw Error(
+            expression.Location,
+            "模块 '" + qualifier +
+            "' 没有可调用的函数或函数类型变量 '" +
+            expression.Name + "'。");
+    }
+
+    private TypeRef BindIndirectVariableCall(
+        CallExpression expression,
+        VariableAccess access)
+    {
+        VariableSymbol variable = access.Symbol;
+
+        if (!variable.Type.IsFunction)
+        {
+            throw Error(
+                expression.Location,
+                "变量 '" + expression.Name +
+                "' 不是函数类型，不能调用。");
+        }
+
+        FunctionTypeInfo functionType =
+            variable.Type.FunctionType ??
+            throw new InvalidOperationException(
+                "函数类型缺少函数签名。");
+        TypeRef?[] expectedTypes = functionType.ParameterTypes
+            .Select(type => (TypeRef?)type)
+            .ToArray();
+        TypeRef[] argumentTypes =
+            BindCallArguments(expression, expectedTypes);
+
+        for (int index = 0;
+             index < argumentTypes.Length;
+             index++)
+        {
+            TypeRef parameterType =
+                functionType.ParameterTypes[index];
+
+            if (!CanConvert(argumentTypes[index], parameterType))
+            {
+                throw Error(
+                    expression.Arguments[index].Location,
+                    "第 " + (index + 1) + " 个实参类型 " +
+                    TypeName(argumentTypes[index]) +
+                    " 不能转换为函数值参数类型 " +
+                    TypeName(parameterType) + "。");
+            }
+        }
+
+        expression.IndirectVariable = variable;
+        expression.IndirectCaptureDepth = access.CaptureDepth;
+        return functionType.ReturnType;
     }
 
     private TypeRef BindUserFunctionCall(
@@ -2456,11 +2616,36 @@ internal sealed class Binder
             depth++;
         }
 
-        return _globalsByName.TryGetValue(
-                name,
-                out GlobalVariableSymbol? global)
+        return _currentModule is not null &&
+               _currentModule.GlobalsByName.TryGetValue(
+                   name,
+                   out GlobalVariableSymbol? global)
             ? new VariableAccess(global, 0)
             : null;
+    }
+
+    private ModuleBinding ResolveImportedModule(
+        string qualifier,
+        SourceLocation location)
+    {
+        ModuleBinding current =
+            _currentModule ??
+            throw new InvalidOperationException(
+                "模块解析缺少当前模块。");
+
+        if (current.Source.ImportsByName.TryGetValue(
+                qualifier,
+                out SourceModule? imported) &&
+            _moduleBindings.TryGetValue(
+                imported,
+                out ModuleBinding? binding))
+        {
+            return binding;
+        }
+
+        throw Error(
+            location,
+            "未导入的模块 '" + qualifier + "'。");
     }
 
     private void PushScope()
@@ -2606,6 +2791,22 @@ internal sealed class Binder
     private sealed class LocalScope
     {
         public Dictionary<string, LocalVariableSymbol> Symbols { get; } =
+            new(StringComparer.Ordinal);
+    }
+
+    private sealed class ModuleBinding
+    {
+        public ModuleBinding(SourceModule source)
+        {
+            Source = source;
+        }
+
+        public SourceModule Source { get; }
+
+        public Dictionary<string, List<FunctionSymbol>> FunctionsByName { get; } =
+            new(StringComparer.Ordinal);
+
+        public Dictionary<string, GlobalVariableSymbol> GlobalsByName { get; } =
             new(StringComparer.Ordinal);
     }
 

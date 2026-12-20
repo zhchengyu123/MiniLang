@@ -61,6 +61,10 @@ public sealed class ExamplesTests
             "function_arrays.ml",
             "16\n2\ntrue\n1\n7\n3\n(fn(i32) -> i32)[]\n" +
             "[(fn(i32) -> i32); 2]\n16\n130\n14\n"
+        ),
+        (
+            Path.Combine("modules", "main.ml"),
+            "5\n13\n3\n14\n12\n9\n"
         )
     ];
 
@@ -96,12 +100,15 @@ public sealed class ExamplesTests
                  SourceExamples)
         {
             string sourcePath = Path.Combine(examples, fileName);
+            string tempName = fileName
+                .Replace('/', '_')
+                .Replace('\\', '_');
             string compiledPath = temp.GetPath(
-                fileName + ".compiled.mlbc");
+                tempName + ".compiled.mlbc");
             string textPath = temp.GetPath(
-                fileName + ".disasm.mlasm");
+                tempName + ".disasm.mlasm");
             string reassembledPath = temp.GetPath(
-                fileName + ".reassembled.mlbc");
+                tempName + ".reassembled.mlbc");
 
             AssertSuccess(Invoke(
                 "compile",

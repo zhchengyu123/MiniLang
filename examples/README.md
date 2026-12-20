@@ -21,6 +21,7 @@ dotnet run --project src/MiniLang.Cli -- run examples/type_values.ml
 dotnet run --project src/MiniLang.Cli -- run examples/functions.ml
 dotnet run --project src/MiniLang.Cli -- run examples/closures.ml
 dotnet run --project src/MiniLang.Cli -- run examples/function_arrays.ml
+dotnet run --project src/MiniLang.Cli -- run examples/modules/main.ml
 ```
 
 `hello.ml` 输出：
@@ -157,6 +158,20 @@ true
 
 `function_arrays.ml` 演示函数类型数组的字面量、下标读写、函数数组参数/
 返回值、函数数组闭包，以及固定长度和重复初始化。
+
+`modules/main.ml` 输出：
+
+```text
+5
+13
+3
+14
+12
+9
+```
+
+`modules/main.ml` 通过 `import` 使用 `math.ml` 和 `util.ml` 模块，演示
+跨模块函数与全局变量访问、模块全局变量赋值、传递导入和依赖优先初始化。
 
 汇编示例：
 
