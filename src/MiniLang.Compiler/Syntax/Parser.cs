@@ -14,6 +14,7 @@ internal sealed class Parser
 {
     private readonly IReadOnlyList<Token> _tokens;
     private int _position;
+    private HashSet<string>? _activeTypeParameters;
 
     public Parser(IReadOnlyList<Token> tokens)
     {
@@ -100,53 +101,106 @@ internal sealed class Parser
             TokenKind.Identifier,
             "函数名必须是标识符。");
 
-        Expect(
-            TokenKind.LeftParen,
-            "函数名后需要 '('。");
+        var typeParameters = new List<string>();
 
-        var parameters = new List<ParameterSyntax>();
-
-        if (!Check(TokenKind.RightParen))
+        if (Match(TokenKind.Less))
         {
+            if (Check(TokenKind.Greater))
+            {
+                throw Error(
+                    Current,
+                    "泛型函数至少需要一个类型参数。");
+            }
+
+            var typeParameterNames =
+                new HashSet<string>(StringComparer.Ordinal);
+
             do
             {
-                Token parameterName = Expect(
+                Token typeParameter = Expect(
                     TokenKind.Identifier,
-                    "参数名必须是标识符。");
+                    "类型参数必须是标识符。");
 
-                Expect(
-                    TokenKind.Colon,
-                    "参数名后需要 ':' 和类型。");
+                if (!typeParameterNames.Add(typeParameter.Text))
+                {
+                    throw Error(
+                        typeParameter,
+                        "类型参数重复：'" +
+                        typeParameter.Text + "'。");
+                }
 
-                TypeSyntax parameterType = ParseType();
-
-                parameters.Add(new ParameterSyntax(
-                    parameterName.Location,
-                    parameterName.Text,
-                    parameterType));
+                typeParameters.Add(typeParameter.Text);
             }
             while (Match(TokenKind.Comma));
+
+            Expect(
+                TokenKind.Greater,
+                "类型参数列表后需要 '>'。");
         }
 
-        Expect(
-            TokenKind.RightParen,
-            "参数列表后需要 ')'。");
+        HashSet<string>? previousTypeParameters =
+            _activeTypeParameters;
+        _activeTypeParameters = typeParameters.Count > 0
+            ? new HashSet<string>(
+                typeParameters,
+                StringComparer.Ordinal)
+            : previousTypeParameters;
 
-        TypeSyntax? returnType = null;
-        if (Match(TokenKind.Arrow))
+        try
         {
-            returnType = ParseType();
+            Expect(
+                TokenKind.LeftParen,
+                "函数名后需要 '('。");
+
+            var parameters = new List<ParameterSyntax>();
+
+            if (!Check(TokenKind.RightParen))
+            {
+                do
+                {
+                    Token parameterName = Expect(
+                        TokenKind.Identifier,
+                        "参数名必须是标识符。");
+
+                    Expect(
+                        TokenKind.Colon,
+                        "参数名后需要 ':' 和类型。");
+
+                    TypeSyntax parameterType = ParseType();
+
+                    parameters.Add(new ParameterSyntax(
+                        parameterName.Location,
+                        parameterName.Text,
+                        parameterType));
+                }
+                while (Match(TokenKind.Comma));
+            }
+
+            Expect(
+                TokenKind.RightParen,
+                "参数列表后需要 ')'。");
+
+            TypeSyntax? returnType = null;
+            if (Match(TokenKind.Arrow))
+            {
+                returnType = ParseType();
+            }
+
+            BlockStatement body = ParseBlockStatement();
+
+            return new FunctionDeclaration(
+                fnToken.Location,
+                name.Text,
+                name.Location,
+                parameters,
+                returnType,
+                body,
+                typeParameters);
         }
-
-        BlockStatement body = ParseBlockStatement();
-
-        return new FunctionDeclaration(
-            fnToken.Location,
-            name.Text,
-            name.Location,
-            parameters,
-            returnType,
-            body);
+        finally
+        {
+            _activeTypeParameters = previousTypeParameters;
+        }
     }
 
     private GlobalVariableDeclaration ParseGlobalVariableDeclaration()
@@ -952,6 +1006,34 @@ internal sealed class Parser
             return ParseTypeOfType();
         }
 
+        if (token.Kind == TokenKind.Identifier &&
+            _activeTypeParameters?.Contains(token.Text) == true)
+        {
+            Advance();
+            TypeRef typeParameter =
+                TypeRef.TypeParameterOf(token.Text);
+
+            if (Match(TokenKind.LeftBracket))
+            {
+                Expect(
+                    TokenKind.RightBracket,
+                    "可变长度数组类型需要 '[]'。");
+                typeParameter =
+                    TypeRef.DynamicArrayOf(typeParameter);
+
+                if (Check(TokenKind.LeftBracket))
+                {
+                    throw Error(
+                        Current,
+                        "暂不支持嵌套数组类型。");
+                }
+            }
+
+            return new TypeSyntax(
+                token.Location,
+                typeParameter);
+        }
+
         if (token.Kind == TokenKind.LeftParen)
         {
             TypeRef functionElementType =
@@ -1041,6 +1123,13 @@ internal sealed class Parser
                 TokenKind.RightParen,
                 "函数类型数组需要 ')'。");
             return functionType;
+        }
+
+        if (token.Kind == TokenKind.Identifier &&
+            _activeTypeParameters?.Contains(token.Text) == true)
+        {
+            Advance();
+            return TypeRef.TypeParameterOf(token.Text);
         }
 
         if (token.Kind != TokenKind.TypeKeyword ||

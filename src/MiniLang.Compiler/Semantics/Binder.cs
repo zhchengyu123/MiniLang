@@ -52,10 +52,14 @@ internal sealed class Binder
     private readonly List<FunctionSymbol> _functions = new();
     private readonly List<GlobalVariableSymbol> _globals = new();
     private readonly Dictionary<int, HashSet<int>> _callEdges = new();
+    private readonly Queue<PendingGenericSpecialization>
+        _pendingGenericSpecializations = new();
     private FunctionSymbol? _entryFunction;
     private int _typeQueryDepth;
+    private int _genericSpecializationCount;
     private FunctionContext? _context;
     private ModuleBinding? _currentModule;
+    private GenericVisibility? _genericVisibility;
 
     public Binder(LoadedProgram program, CompileOptions options)
     {
@@ -118,6 +122,11 @@ internal sealed class Binder
                             break;
 
                         case FunctionDeclaration function:
+                            if (function.TypeParameters.Count > 0)
+                            {
+                                break;
+                            }
+
                             BindFunction(function);
                             break;
 
@@ -148,8 +157,34 @@ internal sealed class Binder
             _context = null;
         }
 
+        BindPendingGenericSpecializations();
         CheckRecursionRules();
         ValidateOverloadSignatures();
+    }
+
+    private void BindPendingGenericSpecializations()
+    {
+        while (_pendingGenericSpecializations.Count > 0)
+        {
+            PendingGenericSpecialization pending =
+                _pendingGenericSpecializations.Dequeue();
+            ModuleBinding? previousModule = _currentModule;
+            GenericVisibility? previousVisibility = _genericVisibility;
+            _currentModule = pending.Template.Module;
+            _genericVisibility = pending.Template.Visibility;
+
+            try
+            {
+                BindFunction(
+                    pending.Declaration,
+                    lexicalParent: null);
+            }
+            finally
+            {
+                _currentModule = previousModule;
+                _genericVisibility = previousVisibility;
+            }
+        }
     }
 
     private void PrepareFunctions()
@@ -172,6 +207,11 @@ internal sealed class Binder
             ModuleBinding binding = _moduleBindings[module];
             var functionNameCounts =
                 new Dictionary<string, int>(StringComparer.Ordinal);
+            var genericDeclarations =
+                new List<FunctionDeclaration>();
+            var genericNames =
+                new Dictionary<string, FunctionDeclaration>(
+                    StringComparer.Ordinal);
 
             foreach (TopLevelItem item in module.Unit.Items)
             {
@@ -188,10 +228,51 @@ internal sealed class Binder
                         "' 是保留的内置函数名。");
                 }
 
-                functionNameCounts.TryGetValue(
-                    declaration.Name,
-                    out int count);
-                functionNameCounts[declaration.Name] = count + 1;
+                if (declaration.TypeParameters.Count > 0)
+                {
+                    if (!genericNames.TryAdd(
+                            declaration.Name,
+                            declaration))
+                    {
+                        throw Error(
+                            declaration.NameLocation,
+                            "泛型函数名重复：'" + declaration.Name +
+                            "'；第一版不支持泛型函数重载。");
+                    }
+
+                    genericDeclarations.Add(declaration);
+                }
+                else
+                {
+                    functionNameCounts.TryGetValue(
+                        declaration.Name,
+                        out int count);
+                    functionNameCounts[declaration.Name] = count + 1;
+                }
+            }
+
+            foreach (FunctionDeclaration generic in
+                     genericDeclarations)
+            {
+                if (functionNameCounts.ContainsKey(generic.Name))
+                {
+                    throw Error(
+                        generic.NameLocation,
+                        "函数名 '" + generic.Name +
+                        "' 不能同时用于泛型函数和普通函数。");
+                }
+            }
+
+            foreach (FunctionDeclaration generic in
+                     genericDeclarations)
+            {
+                GenericFunctionTemplate template =
+                    CreateGenericFunctionTemplate(
+                        generic,
+                        binding);
+                binding.GenericFunctionsByName.Add(
+                    generic.Name,
+                    template);
             }
 
             var functionNameOrdinals =
@@ -200,7 +281,8 @@ internal sealed class Binder
 
             foreach (TopLevelItem item in module.Unit.Items)
             {
-                if (item is not FunctionDeclaration declaration)
+                if (item is not FunctionDeclaration declaration ||
+                    declaration.TypeParameters.Count > 0)
                 {
                     continue;
                 }
@@ -237,6 +319,65 @@ internal sealed class Binder
                 overloads.Add(symbol);
                 _functions.Add(symbol);
                 nextFunctionId++;
+            }
+
+            if (genericDeclarations.Count > 0)
+            {
+                var itemIndexes = new Dictionary<TopLevelItem, int>();
+
+                for (int index = 0;
+                     index < module.Unit.Items.Count;
+                     index++)
+                {
+                    itemIndexes[module.Unit.Items[index]] = index;
+                }
+
+                foreach (FunctionDeclaration generic in
+                         genericDeclarations)
+                {
+                    int templateIndex = itemIndexes[generic];
+                    var visibleGlobals =
+                        new HashSet<string>(StringComparer.Ordinal);
+
+                    for (int index = 0;
+                         index < templateIndex;
+                         index++)
+                    {
+                        if (module.Unit.Items[index] is
+                            GlobalVariableDeclaration global)
+                        {
+                            visibleGlobals.Add(
+                                global.Declaration.Name);
+                        }
+                    }
+
+                    var visibleFunctionIds = new HashSet<int>();
+
+                    foreach (TopLevelItem item in module.Unit.Items)
+                    {
+                        if (item is not FunctionDeclaration declaration ||
+                            declaration.Symbol is not FunctionSymbol symbol)
+                        {
+                            continue;
+                        }
+
+                        int index = itemIndexes[declaration];
+
+                        if (index < templateIndex ||
+                            (!symbol.IsReturnTypeInferred &&
+                             !symbol.IsSignatureDeferred))
+                        {
+                            visibleFunctionIds.Add(symbol.FunctionId);
+                        }
+                    }
+
+                    GenericFunctionTemplate template =
+                        binding.GenericFunctionsByName[generic.Name];
+                    template.Visibility = new GenericVisibility(
+                        binding,
+                        visibleGlobals,
+                        visibleFunctionIds);
+                }
             }
         }
     }
@@ -283,6 +424,156 @@ internal sealed class Binder
         symbol.Declaration = declaration;
         declaration.Symbol = symbol;
         return symbol;
+    }
+
+    private GenericFunctionTemplate CreateGenericFunctionTemplate(
+        FunctionDeclaration declaration,
+        ModuleBinding module)
+    {
+        if (declaration.ReturnTypeSyntax is null)
+        {
+            throw Error(
+                declaration.NameLocation,
+                "泛型函数必须显式声明返回类型。");
+        }
+
+        if (declaration.ReturnTypeSyntax.Type is null)
+        {
+            throw Error(
+                declaration.ReturnTypeSyntax.Location,
+                "泛型函数签名不能使用 typeof 类型表达式。");
+        }
+
+        foreach (ParameterSyntax parameter in declaration.Parameters)
+        {
+            if (parameter.Type.Type is null)
+            {
+                throw Error(
+                    parameter.Type.Location,
+                    "泛型函数签名不能使用 typeof 类型表达式。");
+            }
+        }
+
+        ValidateParameters(declaration);
+
+        var typeParameterNames =
+            new HashSet<string>(StringComparer.Ordinal);
+
+        foreach (string typeParameter in declaration.TypeParameters)
+        {
+            if (IsReservedName(typeParameter))
+            {
+                throw Error(
+                    declaration.NameLocation,
+                    "类型参数名 '" + typeParameter +
+                    "' 不能使用内置函数名。");
+            }
+
+            if (!typeParameterNames.Add(typeParameter))
+            {
+                throw Error(
+                    declaration.NameLocation,
+                    "类型参数重复：'" + typeParameter + "'。");
+            }
+        }
+
+        TypeRef[] parameterTypes = declaration.Parameters
+            .Select(parameter => parameter.Type.Type!)
+            .ToArray();
+
+        foreach (TypeRef parameterType in parameterTypes)
+        {
+            if (!TypeRefInfo.IsValueType(parameterType))
+            {
+                throw Error(
+                    declaration.NameLocation,
+                    "泛型函数参数类型不能是 void。");
+            }
+        }
+
+        TypeRef returnType = declaration.ReturnTypeSyntax.Type;
+
+        if (!TypeRefInfo.IsValid(returnType))
+        {
+            throw Error(
+                declaration.ReturnTypeSyntax.Location,
+                "泛型函数返回类型无效。");
+        }
+
+        TypeRef functionType = TypeRef.FunctionTypeOf(
+            parameterTypes,
+            returnType);
+        var usedTypeParameters =
+            new HashSet<string>(StringComparer.Ordinal);
+        CollectTypeParameterNames(functionType, usedTypeParameters);
+
+        foreach (string typeParameter in declaration.TypeParameters)
+        {
+            if (!usedTypeParameters.Contains(typeParameter))
+            {
+                throw Error(
+                    declaration.NameLocation,
+                    "类型参数 '" + typeParameter +
+                    "' 没有出现在函数签名中，无法推导类型实参。");
+            }
+        }
+
+        foreach (string used in usedTypeParameters)
+        {
+            if (!typeParameterNames.Contains(used))
+            {
+                throw Error(
+                    declaration.NameLocation,
+                    "未知类型参数 '" + used + "'。");
+            }
+        }
+
+        string baseName = module.Source.IsEntry
+            ? declaration.Name
+            : module.Source.Name + "$" + declaration.Name;
+
+        return new GenericFunctionTemplate(
+            declaration,
+            module,
+            declaration.TypeParameters,
+            parameterTypes,
+            returnType,
+            functionType,
+            baseName);
+    }
+
+    private static void CollectTypeParameterNames(
+        TypeRef type,
+        HashSet<string> names)
+    {
+        if (type.IsTypeParameter)
+        {
+            if (!string.IsNullOrEmpty(type.TypeParameterName))
+            {
+                names.Add(type.TypeParameterName);
+            }
+
+            return;
+        }
+
+        if (type.IsArray && type.ElementType is not null)
+        {
+            CollectTypeParameterNames(type.ElementType, names);
+            return;
+        }
+
+        if (type.IsFunction && type.FunctionType is not null)
+        {
+            foreach (TypeRef parameter in
+                     type.FunctionType.ParameterTypes)
+            {
+                CollectTypeParameterNames(parameter, names);
+            }
+
+            CollectTypeParameterNames(
+                type.FunctionType.ReturnType,
+                names);
+        }
     }
 
     private void ValidateParameters(FunctionDeclaration declaration)
@@ -932,7 +1223,9 @@ internal sealed class Binder
                     statement.Name,
                     out GlobalVariableSymbol? qualifiedGlobal))
             {
-                if (module.FunctionsByName.ContainsKey(statement.Name))
+                if (module.FunctionsByName.ContainsKey(statement.Name) ||
+                    module.GenericFunctionsByName.ContainsKey(
+                        statement.Name))
                 {
                     throw Error(
                         statement.Location,
@@ -956,7 +1249,11 @@ internal sealed class Binder
         if (access is null)
         {
             if (_currentModule is not null &&
-                _currentModule.FunctionsByName.ContainsKey(statement.Name))
+                (TryGetVisibleFunctions(
+                     statement.Name,
+                     out _) ||
+                 _currentModule.GenericFunctionsByName.ContainsKey(
+                     statement.Name)))
             {
                 throw Error(
                     statement.Location,
@@ -1033,7 +1330,9 @@ internal sealed class Binder
                 BindTypeOfExpression(typeOf),
             FunctionLiteralExpression functionLiteral =>
                 BindFunctionLiteral(functionLiteral),
-            CallExpression call => BindCallExpression(call),
+            CallExpression call => BindCallExpression(
+                call,
+                expectedType),
             ArrayLiteralExpression array =>
                 BindArrayLiteral(array, expectedType),
             ArrayRepeatExpression repeat =>
@@ -1491,6 +1790,16 @@ internal sealed class Binder
                 return FunctionTypeOf(function);
             }
 
+            if (module.GenericFunctionsByName.TryGetValue(
+                    expression.Name,
+                    out GenericFunctionTemplate? generic))
+            {
+                return ResolveGenericFunctionReference(
+                    expression,
+                    generic,
+                    expectedType);
+            }
+
             throw Error(
                 expression.Location,
                 "模块 '" + expression.Qualifier +
@@ -1506,18 +1815,28 @@ internal sealed class Binder
             return access.Value.Symbol.Type;
         }
 
-        if (_currentModule is not null &&
-            _currentModule.FunctionsByName.TryGetValue(
+        if (TryGetVisibleFunctions(
                 expression.Name,
                 out List<FunctionSymbol>? userOverloads))
         {
             FunctionSymbol function =
                 ResolveUserFunctionReference(
                     expression,
-                    userOverloads,
+                    userOverloads!,
                     expectedType);
             expression.UserFunction = function;
             return FunctionTypeOf(function);
+        }
+
+        if (_currentModule is not null &&
+            _currentModule.GenericFunctionsByName.TryGetValue(
+                expression.Name,
+                out GenericFunctionTemplate? genericFunction))
+        {
+            return ResolveGenericFunctionReference(
+                expression,
+                genericFunction,
+                expectedType);
         }
 
         IReadOnlyList<BuiltinDescriptor> builtinOverloads =
@@ -1875,11 +2194,15 @@ internal sealed class Binder
         }
     }
 
-    private TypeRef BindCallExpression(CallExpression expression)
+    private TypeRef BindCallExpression(
+        CallExpression expression,
+        TypeRef? expectedType)
     {
         if (expression.Qualifier is not null)
         {
-            return BindQualifiedCallExpression(expression);
+            return BindQualifiedCallExpression(
+                expression,
+                expectedType);
         }
 
         if (ArrayIntrinsicsByName.TryGetValue(
@@ -1894,12 +2217,22 @@ internal sealed class Binder
                 intrinsicArgumentTypes);
         }
 
-        if (_currentModule is not null &&
-            _currentModule.FunctionsByName.TryGetValue(
+        if (TryGetVisibleFunctions(
                 expression.Name,
                 out List<FunctionSymbol>? overloads))
         {
-            return BindUserFunctionCall(expression, overloads);
+            return BindUserFunctionCall(expression, overloads!);
+        }
+
+        if (_currentModule is not null &&
+            _currentModule.GenericFunctionsByName.TryGetValue(
+                expression.Name,
+                out GenericFunctionTemplate? genericOverload))
+        {
+            return BindGenericFunctionCall(
+                expression,
+                genericOverload,
+                expectedType);
         }
 
         IReadOnlyList<BuiltinDescriptor> builtinOverloads =
@@ -1930,7 +2263,8 @@ internal sealed class Binder
     }
 
     private TypeRef BindQualifiedCallExpression(
-        CallExpression expression)
+        CallExpression expression,
+        TypeRef? expectedType)
     {
         string qualifier =
             expression.Qualifier ??
@@ -1945,6 +2279,16 @@ internal sealed class Binder
                 out List<FunctionSymbol>? overloads))
         {
             return BindUserFunctionCall(expression, overloads);
+        }
+
+        if (module.GenericFunctionsByName.TryGetValue(
+                expression.Name,
+                out GenericFunctionTemplate? genericOverload))
+        {
+            return BindGenericFunctionCall(
+                expression,
+                genericOverload,
+                expectedType);
         }
 
         if (module.GlobalsByName.TryGetValue(
@@ -2008,6 +2352,411 @@ internal sealed class Binder
         expression.IndirectVariable = variable;
         expression.IndirectCaptureDepth = access.CaptureDepth;
         return functionType.ReturnType;
+    }
+
+    private TypeRef BindGenericFunctionCall(
+        CallExpression expression,
+        GenericFunctionTemplate template,
+        TypeRef? expectedType)
+    {
+        string displayName = QualifiedDisplayName(
+            expression.Qualifier,
+            expression.Name);
+
+        if (expression.Arguments.Count != template.ParameterTypes.Count)
+        {
+            throw Error(
+                expression.Location,
+                "泛型函数 '" + displayName + "' 需要 " +
+                template.ParameterTypes.Count +
+                " 个参数，但提供了 " +
+                expression.Arguments.Count + " 个。");
+        }
+
+        TypeRef[] actualTypes =
+            BindCallArguments(expression, expectedTypes: null);
+        var bindings =
+            new Dictionary<string, TypeRef>(StringComparer.Ordinal);
+
+        for (int index = 0;
+             index < template.ParameterTypes.Count;
+             index++)
+        {
+            TypeRef parameterType = template.ParameterTypes[index];
+
+            if (!TypeRefInfo.ContainsTypeParameter(parameterType))
+            {
+                continue;
+            }
+
+            if (!TryUnifyTypePattern(
+                    parameterType,
+                    actualTypes[index],
+                    bindings,
+                    allowConversion: parameterType.IsTypeParameter,
+                    out string? failure))
+            {
+                throw Error(
+                    expression.Location,
+                    "无法推导泛型函数 '" + displayName +
+                    "' 的类型参数：" + failure);
+            }
+        }
+
+        if (HasUnboundTypeParameter(template, bindings) &&
+            expectedType is not null &&
+            TypeRefInfo.ContainsTypeParameter(template.ReturnType))
+        {
+            TryUnifyTypePattern(
+                template.ReturnType,
+                expectedType,
+                bindings,
+                allowConversion: false,
+                out _);
+        }
+
+        EnsureTypeArgumentsBound(
+            template,
+            bindings,
+            expression.Location,
+            displayName);
+        TypeRef[] typeArguments = template.TypeParameters
+            .Select(name => bindings[name])
+            .ToArray();
+        FunctionSymbol specialization =
+            InstantiateGenericFunction(template, typeArguments);
+
+        for (int index = 0;
+             index < actualTypes.Length;
+             index++)
+        {
+            TypeRef parameterType =
+                specialization.ParameterTypes[index];
+
+            if (!CanConvert(actualTypes[index], parameterType))
+            {
+                throw Error(
+                    expression.Arguments[index].Location,
+                    "第 " + (index + 1) + " 个实参类型 " +
+                    TypeName(actualTypes[index]) +
+                    " 不能转换为泛型函数 '" + displayName +
+                    "' 实例化后的参数类型 " +
+                    TypeName(parameterType) + "。");
+            }
+        }
+
+        expression.UserFunction = specialization;
+        AddCallEdge(specialization.FunctionId);
+        return specialization.ReturnType;
+    }
+
+    private TypeRef ResolveGenericFunctionReference(
+        IdentifierExpression expression,
+        GenericFunctionTemplate template,
+        TypeRef? expectedType)
+    {
+        string displayName = QualifiedDisplayName(
+            expression.Qualifier,
+            expression.Name);
+
+        if (expectedType is null)
+        {
+            throw Error(
+                expression.Location,
+                "泛型函数 '" + displayName +
+                "' 作为值使用时需要目标函数类型，无法自动推导类型参数。");
+        }
+
+        if (!expectedType.IsFunction)
+        {
+            throw Error(
+                expression.Location,
+                "泛型函数 '" + displayName +
+                "' 只能作为函数类型的值使用，目标类型为 " +
+                TypeName(expectedType) + "。");
+        }
+
+        var bindings =
+            new Dictionary<string, TypeRef>(StringComparer.Ordinal);
+
+        if (!TryUnifyTypePattern(
+                template.FunctionType,
+                expectedType,
+                bindings,
+                allowConversion: false,
+                out string? failure))
+        {
+            throw Error(
+                expression.Location,
+                "无法从目标函数类型推导泛型函数 '" +
+                displayName + "' 的类型参数：" + failure);
+        }
+
+        EnsureTypeArgumentsBound(
+            template,
+            bindings,
+            expression.Location,
+            displayName);
+        TypeRef[] typeArguments = template.TypeParameters
+            .Select(name => bindings[name])
+            .ToArray();
+        FunctionSymbol specialization =
+            InstantiateGenericFunction(template, typeArguments);
+        TypeRef instantiatedType = FunctionTypeOf(specialization);
+
+        if (instantiatedType != expectedType)
+        {
+            throw Error(
+                expression.Location,
+                "泛型函数 '" + displayName + "' 实例化后的类型 " +
+                TypeName(instantiatedType) +
+                " 与目标函数类型 " +
+                TypeName(expectedType) + " 不一致。");
+        }
+
+        expression.UserFunction = specialization;
+        return instantiatedType;
+    }
+
+    private FunctionSymbol InstantiateGenericFunction(
+        GenericFunctionTemplate template,
+        IReadOnlyList<TypeRef> typeArguments)
+    {
+        if (typeArguments.Count != template.TypeParameters.Count)
+        {
+            throw new InvalidOperationException(
+                "泛型类型实参数量与类型参数数量不一致。");
+        }
+
+        string specializationKey = string.Join(
+            "|",
+            typeArguments.Select(TypeRefInfo.ToKeyword));
+
+        if (template.Specializations.TryGetValue(
+                specializationKey,
+                out FunctionSymbol? existing))
+        {
+            return existing;
+        }
+
+        var typeArgumentMap =
+            new Dictionary<string, TypeRef>(StringComparer.Ordinal);
+
+        for (int index = 0;
+             index < template.TypeParameters.Count;
+             index++)
+        {
+            TypeRef typeArgument = typeArguments[index];
+
+            if (!TypeRefInfo.IsValueType(typeArgument) ||
+                TypeRefInfo.ContainsTypeParameter(typeArgument))
+            {
+                throw new InvalidOperationException(
+                    "泛型类型实参必须是具体值类型。");
+            }
+
+            typeArgumentMap.Add(
+                template.TypeParameters[index],
+                typeArgument);
+        }
+
+        FunctionDeclaration declaration =
+            GenericSpecializer.Specialize(
+                template.Declaration,
+                typeArgumentMap);
+        string internalName =
+            template.InternalBaseName + "$g" +
+            (++_genericSpecializationCount);
+        FunctionSymbol symbol = CreateFunctionSymbol(
+            declaration,
+            template.Name,
+            internalName,
+            _functions.Count);
+
+        _functions.Add(symbol);
+        template.Specializations.Add(
+            specializationKey,
+            symbol);
+        _pendingGenericSpecializations.Enqueue(
+            new PendingGenericSpecialization(
+                template,
+                declaration,
+                symbol));
+        return symbol;
+    }
+
+    private static bool HasUnboundTypeParameter(
+        GenericFunctionTemplate template,
+        IReadOnlyDictionary<string, TypeRef> bindings)
+    {
+        return template.TypeParameters.Any(
+            name => !bindings.ContainsKey(name));
+    }
+
+    private static void EnsureTypeArgumentsBound(
+        GenericFunctionTemplate template,
+        IReadOnlyDictionary<string, TypeRef> bindings,
+        SourceLocation location,
+        string displayName)
+    {
+        string[] unbound = template.TypeParameters
+            .Where(name => !bindings.ContainsKey(name))
+            .ToArray();
+
+        if (unbound.Length == 0)
+        {
+            return;
+        }
+
+        throw Error(
+            location,
+            "无法推导泛型函数 '" + displayName +
+            "' 的类型参数：" + string.Join(", ", unbound) +
+            "。");
+    }
+
+    private static bool TryUnifyTypePattern(
+        TypeRef pattern,
+        TypeRef actual,
+        Dictionary<string, TypeRef> bindings,
+        bool allowConversion,
+        out string? failure)
+    {
+        failure = null;
+
+        if (pattern.IsTypeParameter)
+        {
+            string name =
+                pattern.TypeParameterName ??
+                throw new InvalidOperationException(
+                    "类型参数缺少名称。");
+
+            if (!bindings.TryGetValue(
+                    name,
+                    out TypeRef? bound))
+            {
+                if (!TypeRefInfo.IsValueType(actual))
+                {
+                    failure = "类型参数 '" + name +
+                        "' 不能绑定到 void 或无效类型。";
+                    return false;
+                }
+
+                bindings.Add(name, actual);
+                return true;
+            }
+
+            if (actual == bound)
+            {
+                return true;
+            }
+
+            if (allowConversion)
+            {
+                if (CanConvert(actual, bound))
+                {
+                    return true;
+                }
+
+                if (bound == TypeRef.Int &&
+                    actual == TypeRef.Real)
+                {
+                    bindings[name] = actual;
+                    return true;
+                }
+            }
+
+            failure = "类型参数 '" + name + "' 被推导为 " +
+                TypeName(bound) + "，但实际类型为 " +
+                TypeName(actual) + "。";
+            return false;
+        }
+
+        if (pattern.IsArray)
+        {
+            if (!actual.IsArray)
+            {
+                failure = "需要数组类型 " + TypeName(pattern) +
+                    "，实际为 " + TypeName(actual) + "。";
+                return false;
+            }
+
+            if (pattern.FixedLength != actual.FixedLength)
+            {
+                failure = "数组长度不一致：需要 " +
+                    TypeName(pattern) + "，实际为 " +
+                    TypeName(actual) + "。";
+                return false;
+            }
+
+            return TryUnifyTypePattern(
+                TypeRefInfo.GetArrayElementType(pattern),
+                TypeRefInfo.GetArrayElementType(actual),
+                bindings,
+                allowConversion: false,
+                out failure);
+        }
+
+        if (pattern.IsFunction)
+        {
+            if (!actual.IsFunction)
+            {
+                failure = "需要函数类型 " + TypeName(pattern) +
+                    "，实际为 " + TypeName(actual) + "。";
+                return false;
+            }
+
+            FunctionTypeInfo patternFunction =
+                pattern.FunctionType ??
+                throw new InvalidOperationException(
+                    "函数类型缺少函数签名。");
+            FunctionTypeInfo actualFunction =
+                actual.FunctionType ??
+                throw new InvalidOperationException(
+                    "函数类型缺少函数签名。");
+
+            if (patternFunction.ParameterTypes.Count !=
+                actualFunction.ParameterTypes.Count)
+            {
+                failure = "函数参数数量不一致：需要 " +
+                    TypeName(pattern) + "，实际为 " +
+                    TypeName(actual) + "。";
+                return false;
+            }
+
+            for (int index = 0;
+                 index < patternFunction.ParameterTypes.Count;
+                 index++)
+            {
+                if (!TryUnifyTypePattern(
+                        patternFunction.ParameterTypes[index],
+                        actualFunction.ParameterTypes[index],
+                        bindings,
+                        allowConversion: false,
+                        out failure))
+                {
+                    return false;
+                }
+            }
+
+            return TryUnifyTypePattern(
+                patternFunction.ReturnType,
+                actualFunction.ReturnType,
+                bindings,
+                allowConversion: false,
+                out failure);
+        }
+
+        return true;
+    }
+
+    private static string QualifiedDisplayName(
+        string? qualifier,
+        string name)
+    {
+        return qualifier is null
+            ? name
+            : qualifier + "." + name;
     }
 
     private TypeRef BindUserFunctionCall(
@@ -2616,12 +3365,61 @@ internal sealed class Binder
             depth++;
         }
 
-        return _currentModule is not null &&
-               _currentModule.GlobalsByName.TryGetValue(
-                   name,
-                   out GlobalVariableSymbol? global)
-            ? new VariableAccess(global, 0)
-            : null;
+        if (_currentModule is null ||
+            !_currentModule.GlobalsByName.TryGetValue(
+                name,
+                out GlobalVariableSymbol? global))
+        {
+            return null;
+        }
+
+        if (_genericVisibility is not null &&
+            ReferenceEquals(
+                _genericVisibility.Module,
+                _currentModule) &&
+            !_genericVisibility.Globals.Contains(name))
+        {
+            return null;
+        }
+
+        return new VariableAccess(global, 0);
+    }
+
+    private bool TryGetVisibleFunctions(
+        string name,
+        out List<FunctionSymbol>? overloads)
+    {
+        overloads = null;
+
+        if (_currentModule is null ||
+            !_currentModule.FunctionsByName.TryGetValue(
+                name,
+                out List<FunctionSymbol>? all))
+        {
+            return false;
+        }
+
+        if (_genericVisibility is not null &&
+            ReferenceEquals(
+                _genericVisibility.Module,
+                _currentModule))
+        {
+            List<FunctionSymbol> visible = all
+                .Where(function => _genericVisibility.FunctionIds
+                    .Contains(function.FunctionId))
+                .ToList();
+
+            if (visible.Count == 0)
+            {
+                return false;
+            }
+
+            overloads = visible;
+            return true;
+        }
+
+        overloads = all;
+        return true;
     }
 
     private ModuleBinding ResolveImportedModule(
@@ -2806,8 +3604,91 @@ internal sealed class Binder
         public Dictionary<string, List<FunctionSymbol>> FunctionsByName { get; } =
             new(StringComparer.Ordinal);
 
+        public Dictionary<string, GenericFunctionTemplate> GenericFunctionsByName { get; } =
+            new(StringComparer.Ordinal);
+
         public Dictionary<string, GlobalVariableSymbol> GlobalsByName { get; } =
             new(StringComparer.Ordinal);
+    }
+
+    private sealed class GenericFunctionTemplate
+    {
+        public GenericFunctionTemplate(
+            FunctionDeclaration declaration,
+            ModuleBinding module,
+            IReadOnlyList<string> typeParameters,
+            IReadOnlyList<TypeRef> parameterTypes,
+            TypeRef returnType,
+            TypeRef functionType,
+            string internalBaseName)
+        {
+            Declaration = declaration;
+            Module = module;
+            TypeParameters = typeParameters.ToArray();
+            ParameterTypes = parameterTypes.ToArray();
+            ReturnType = returnType;
+            FunctionType = functionType;
+            InternalBaseName = internalBaseName;
+        }
+
+        public FunctionDeclaration Declaration { get; }
+
+        public string Name => Declaration.Name;
+
+        public ModuleBinding Module { get; }
+
+        public IReadOnlyList<string> TypeParameters { get; }
+
+        public IReadOnlyList<TypeRef> ParameterTypes { get; }
+
+        public TypeRef ReturnType { get; }
+
+        public TypeRef FunctionType { get; }
+
+        public string InternalBaseName { get; }
+
+        public GenericVisibility? Visibility { get; set; }
+
+        public Dictionary<string, FunctionSymbol> Specializations { get; } =
+            new(StringComparer.Ordinal);
+    }
+
+    private sealed class GenericVisibility
+    {
+        public GenericVisibility(
+            ModuleBinding module,
+            HashSet<string> globals,
+            HashSet<int> functionIds)
+        {
+            Module = module;
+            Globals = globals;
+            FunctionIds = functionIds;
+        }
+
+        public ModuleBinding Module { get; }
+
+        public HashSet<string> Globals { get; }
+
+        public HashSet<int> FunctionIds { get; }
+    }
+
+    private sealed class PendingGenericSpecialization
+    {
+        public PendingGenericSpecialization(
+            GenericFunctionTemplate template,
+            FunctionDeclaration declaration,
+            FunctionSymbol symbol)
+        {
+            Template = template;
+            Declaration = declaration;
+            Symbol = symbol;
+        }
+
+        public GenericFunctionTemplate Template { get; }
+
+        public FunctionDeclaration Declaration { get; }
+
+        public FunctionSymbol Symbol { get; }
     }
 
     private sealed class FunctionContext

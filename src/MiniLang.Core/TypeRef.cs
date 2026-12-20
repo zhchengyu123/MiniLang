@@ -4,7 +4,7 @@ namespace MiniLang.Core;
 /// 类型种类。标量值类型的数值与 .mlbc 中的类型编码保持一致：
 /// 0 = int，1 = real，2 = bool，3 = string，4 = void，5..17 = 固定宽度类型和 char，
 /// 18 = 数组；19 保留给固定长度数组编码；20 = 一等类型值类型；
-/// 21 = 函数类型。
+/// 21 = 函数类型；22 = 泛型类型参数（只存在于编译器模板中）。
 /// </summary>
 public enum TypeKind
 {
@@ -34,7 +34,10 @@ public enum TypeKind
     Type = 20,
 
     /// <summary>函数类型；参数类型和返回类型由 FunctionType 描述。</summary>
-    Function = 21
+    Function = 21,
+
+    /// <summary>泛型类型参数；只存在于编译器的泛型模板中，不能写入字节码。</summary>
+    TypeParameter = 22
 }
 
 /// <summary>
@@ -122,12 +125,14 @@ public sealed record TypeRef
         TypeKind kind,
         TypeRef? elementType = null,
         int? fixedLength = null,
-        FunctionTypeInfo? functionType = null)
+        FunctionTypeInfo? functionType = null,
+        string? typeParameterName = null)
     {
         Kind = kind;
         ElementType = elementType;
         FixedLength = fixedLength;
         FunctionType = functionType;
+        TypeParameterName = typeParameterName;
     }
 
     public TypeKind Kind { get; }
@@ -140,6 +145,9 @@ public sealed record TypeRef
 
     /// <summary>函数类型的参数和返回类型；非函数类型为 null。</summary>
     public FunctionTypeInfo? FunctionType { get; }
+
+    /// <summary>泛型类型参数名；非类型参数为 null。</summary>
+    public string? TypeParameterName { get; }
 
     /// <summary>是否为数组类型。</summary>
     public bool IsArray => Kind == TypeKind.Array;
@@ -154,6 +162,9 @@ public sealed record TypeRef
 
     /// <summary>是否为函数类型。</summary>
     public bool IsFunction => Kind == TypeKind.Function;
+
+    /// <summary>是否为泛型类型参数。</summary>
+    public bool IsTypeParameter => Kind == TypeKind.TypeParameter;
 
     public static TypeRef Int { get; } = new(TypeKind.Int);
 
@@ -193,6 +204,24 @@ public sealed record TypeRef
 
     /// <summary>一等类型值（typeof 的结果）的类型。</summary>
     public static TypeRef Type { get; } = new(TypeKind.Type);
+
+    /// <summary>创建泛型类型参数。</summary>
+    public static TypeRef TypeParameterOf(string name)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+
+        if (!IdentifierRules.IsValidIdentifier(name) ||
+            name.Contains('$', StringComparison.Ordinal))
+        {
+            throw new ArgumentException(
+                "类型参数名必须是合法的源码标识符。",
+                nameof(name));
+        }
+
+        return new TypeRef(
+            TypeKind.TypeParameter,
+            typeParameterName: name);
+    }
 
     /// <summary>创建函数类型；参数必须是值类型，返回类型可以是 void。</summary>
     public static TypeRef FunctionTypeOf(

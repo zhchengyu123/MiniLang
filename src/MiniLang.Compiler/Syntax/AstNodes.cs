@@ -49,7 +49,8 @@ internal sealed class FunctionDeclaration : TopLevelItem
         SourceLocation nameLocation,
         IReadOnlyList<ParameterSyntax> parameters,
         TypeSyntax? returnType,
-        BlockStatement body)
+        BlockStatement body,
+        IReadOnlyList<string>? typeParameters = null)
         : base(location)
     {
         ArgumentNullException.ThrowIfNull(parameters);
@@ -60,6 +61,8 @@ internal sealed class FunctionDeclaration : TopLevelItem
         Parameters = parameters.ToArray();
         ReturnTypeSyntax = returnType;
         Body = body;
+        TypeParameters = typeParameters?.ToArray() ??
+                         Array.Empty<string>();
     }
 
     public string Name { get; }
@@ -71,6 +74,8 @@ internal sealed class FunctionDeclaration : TopLevelItem
     public TypeSyntax? ReturnTypeSyntax { get; }
 
     public BlockStatement Body { get; }
+
+    public IReadOnlyList<string> TypeParameters { get; }
 
     public FunctionSymbol? Symbol { get; set; }
 }

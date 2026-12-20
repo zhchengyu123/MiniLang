@@ -148,6 +148,46 @@ public sealed class ModuleTests
     }
 
     [Fact]
+    public void Modules_SupportQualifiedGenericFunctions()
+    {
+        using var workspace = new Workspace();
+        workspace.Write(
+            "math.ml",
+            """
+            var offset: i32 = 10;
+
+            fn identity<T>(value: T) -> T {
+                print(offset);
+                return value;
+            }
+            """);
+        const string mainSource = """
+            import "math.ml";
+
+            print(math.identity(1));
+            var identityInt: fn(i32) -> i32 = math.identity;
+            print(identityInt(2));
+            """;
+        BytecodeModule module = CompileMain(
+            workspace.Write("main.ml", mainSource),
+            mainSource);
+
+        Assert.Equal(
+            "10\n1\n10\n2\n",
+            Run(module));
+        Assert.Equal(
+            new[]
+            {
+                "$script",
+                "math$identity$g1"
+            },
+            module.Functions.Select(function => function.Name).ToArray());
+        Assert.Equal(
+            new[] { "math$offset", "identityInt" },
+            module.Globals.Select(global => global.Name).ToArray());
+    }
+
+    [Fact]
     public void Modules_RejectInvalidImportsAndUses()
     {
         AssertModuleError(

@@ -54,7 +54,8 @@ public static class ModuleValidator
             }
 
             if (!TypeRefInfo.IsValid(value.Type) ||
-                !TypeRefInfo.IsValueType(value.Type))
+                !TypeRefInfo.IsValueType(value.Type) ||
+                TypeRefInfo.ContainsTypeParameter(value.Type))
             {
                 throw Fail(
                     "常量 " + index + " 必须是值类型。");
@@ -78,7 +79,8 @@ public static class ModuleValidator
             }
 
             if (value.Type == TypeRef.Type &&
-                !TypeRefInfo.IsValid(value.AsType()))
+                (!TypeRefInfo.IsValid(value.AsType()) ||
+                 TypeRefInfo.ContainsTypeParameter(value.AsType())))
             {
                 throw Fail(
                     "常量 " + index + " 包含无效的类型值。");
@@ -100,7 +102,8 @@ public static class ModuleValidator
 
             ValidateIdentifier(global.Name, "全局变量 " + index + " 的名称");
 
-            if (!TypeRefInfo.IsValueType(global.Type))
+            if (!TypeRefInfo.IsValueType(global.Type) ||
+                TypeRefInfo.ContainsTypeParameter(global.Type))
             {
                 throw Fail(
                     "全局变量 '" + global.Name +
@@ -137,7 +140,8 @@ public static class ModuleValidator
                 throw Fail("函数名称重复：'" + function.Name + "'。");
             }
 
-            if (!TypeRefInfo.IsValid(function.ReturnType))
+            if (!TypeRefInfo.IsValid(function.ReturnType) ||
+                TypeRefInfo.ContainsTypeParameter(function.ReturnType))
             {
                 throw Fail(
                     "函数 '" + function.Name + "' 的返回类型无效。");
@@ -178,7 +182,8 @@ public static class ModuleValidator
             TypeRef type = function.ParameterTypes[index];
             string name = function.ParameterNames[index];
 
-            if (!TypeRefInfo.IsValueType(type))
+            if (!TypeRefInfo.IsValueType(type) ||
+                TypeRefInfo.ContainsTypeParameter(type))
             {
                 throw Fail(
                     "函数 '" + function.Name +
@@ -208,7 +213,8 @@ public static class ModuleValidator
             TypeRef type = function.LocalTypes[index];
             string name = function.LocalNames[index];
 
-            if (!TypeRefInfo.IsValueType(type))
+            if (!TypeRefInfo.IsValueType(type) ||
+                TypeRefInfo.ContainsTypeParameter(type))
             {
                 throw Fail(
                     "函数 '" + function.Name +
@@ -467,6 +473,7 @@ public static class ModuleValidator
 
                 if (!TypeRefInfo.IsValid(typedElementType) ||
                     !TypeRefInfo.IsValueType(typedElementType) ||
+                    TypeRefInfo.ContainsTypeParameter(typedElementType) ||
                     typedElementType.IsArray)
                 {
                     throw Fail(

@@ -22,6 +22,7 @@ dotnet run --project src/MiniLang.Cli -- run examples/functions.ml
 dotnet run --project src/MiniLang.Cli -- run examples/closures.ml
 dotnet run --project src/MiniLang.Cli -- run examples/function_arrays.ml
 dotnet run --project src/MiniLang.Cli -- run examples/modules/main.ml
+dotnet run --project src/MiniLang.Cli -- run examples/generics.ml
 ```
 
 `hello.ml` 输出：
@@ -172,6 +173,26 @@ true
 
 `modules/main.ml` 通过 `import` 使用 `math.ml` 和 `util.ml` 模块，演示
 跨模块函数与全局变量访问、模块全局变量赋值、传递导入和依赖优先初始化。
+
+`generics.ml` 输出：
+
+```text
+1
+1.5
+true
+hello
+11
+7
+0
+3
+4.0
+3.5
+42
+9
+```
+
+`generics.ml` 演示泛型函数的类型推导、数组/函数类型参数、返回类型推导、
+闭包实例化和函数值实例化。
 
 汇编示例：
 

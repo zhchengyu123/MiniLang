@@ -65,6 +65,10 @@ public sealed class ExamplesTests
         (
             Path.Combine("modules", "main.ml"),
             "5\n13\n3\n14\n12\n9\n"
+        ),
+        (
+            "generics.ml",
+            "1\n1.5\ntrue\nhello\n11\n7\n0\n3\n4.0\n3.5\n42\n9\n"
         )
     ];
 

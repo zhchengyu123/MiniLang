@@ -457,6 +457,39 @@ public sealed class CoreTypesTests
     }
 
     [Fact]
+    public void TypeRef_SupportsGenericTypeParameters()
+    {
+        TypeRef typeParameter = TypeRef.TypeParameterOf("T");
+        TypeRef array = TypeRef.DynamicArrayOf(typeParameter);
+        TypeRef function = TypeRef.FunctionTypeOf(
+            new[] { typeParameter },
+            typeParameter);
+
+        Assert.True(typeParameter.IsTypeParameter);
+        Assert.True(TypeRefInfo.IsTypeParameter(typeParameter));
+        Assert.True(TypeRefInfo.IsValid(typeParameter));
+        Assert.True(TypeRefInfo.IsValueType(typeParameter));
+        Assert.Equal("T", TypeRefInfo.ToKeyword(typeParameter));
+        Assert.Equal("T[]", TypeRefInfo.ToKeyword(array));
+        Assert.Equal(
+            "fn(T) -> T",
+            TypeRefInfo.ToKeyword(function));
+        Assert.True(TypeRefInfo.ContainsTypeParameter(array));
+        Assert.True(TypeRefInfo.ContainsTypeParameter(function));
+        Assert.False(TypeRefInfo.ContainsTypeParameter(TypeRef.I32));
+        Assert.False(TypeRefInfo.IsNumeric(typeParameter));
+        Assert.False(TypeRefInfo.IsCastTarget(typeParameter));
+        Assert.False(
+            TypeRefInfo.CanExplicitConvert(
+                typeParameter,
+                typeParameter));
+        Assert.Throws<ArgumentException>(
+            () => TypeRefInfo.GetScalarCode(typeParameter));
+        Assert.Throws<ArgumentException>(
+            () => TypeRef.TypeParameterOf("T$"));
+    }
+
+    [Fact]
     public void BuiltinCatalog_ContainsStableIdsAndSymbols()
     {
         Assert.Equal(42, BuiltinCatalog.All.Count);

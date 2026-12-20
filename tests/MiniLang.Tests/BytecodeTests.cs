@@ -924,6 +924,27 @@ public sealed class BytecodeTests
             () => ModuleValidator.Validate(invalidConstantIndex));
     }
 
+    [Fact]
+    public void ModuleValidator_RejectsGenericTypeParametersInModuleTypes()
+    {
+        TypeRef typeParameter = TypeRef.TypeParameterOf("T");
+        var module = new BytecodeModule(
+            50,
+            0,
+            Array.Empty<Value>(),
+            new[]
+            {
+                new GlobalInfo("value", typeParameter)
+            },
+            new[]
+            {
+                Entry(new Instruction(OpCode.ReturnVoid))
+            });
+
+        Assert.Throws<BytecodeValidationException>(
+            () => ModuleValidator.Validate(module));
+    }
+
     private static FunctionInfo Entry(params Instruction[] instructions)
     {
         return new FunctionInfo(

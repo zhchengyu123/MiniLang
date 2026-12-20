@@ -19,7 +19,8 @@ public static class TypeRefInfo
         {
             if (type.FunctionType is null ||
                 type.ElementType is not null ||
-                type.FixedLength is not null)
+                type.FixedLength is not null ||
+                type.TypeParameterName is not null)
             {
                 return false;
             }
@@ -38,7 +39,8 @@ public static class TypeRefInfo
 
         if (type.Kind == TypeKind.Array)
         {
-            if (type.ElementType is null)
+            if (type.ElementType is null ||
+                type.TypeParameterName is not null)
             {
                 return false;
             }
@@ -51,8 +53,18 @@ public static class TypeRefInfo
             return IsValueType(type.ElementType);
         }
 
+        if (type.Kind == TypeKind.TypeParameter)
+        {
+            return !string.IsNullOrEmpty(type.TypeParameterName) &&
+                   type.ElementType is null &&
+                   type.FixedLength is null &&
+                   type.FunctionType is null;
+        }
+
         return type.ElementType is null &&
-               type.FixedLength is null;
+               type.FixedLength is null &&
+               type.FunctionType is null &&
+               type.TypeParameterName is null;
     }
 
     /// <summary>判断类型是否可以作为值类型。</summary>
@@ -71,6 +83,44 @@ public static class TypeRefInfo
     public static bool IsFunction(TypeRef type)
     {
         return type.Kind == TypeKind.Function;
+    }
+
+    /// <summary>判断是否为泛型类型参数。</summary>
+    public static bool IsTypeParameter(TypeRef type)
+    {
+        return type.Kind == TypeKind.TypeParameter;
+    }
+
+    /// <summary>判断类型（包括数组/函数类型内部）是否含有类型参数。</summary>
+    public static bool ContainsTypeParameter(TypeRef type)
+    {
+        ArgumentNullException.ThrowIfNull(type);
+
+        if (type.IsTypeParameter)
+        {
+            return true;
+        }
+
+        if (type.IsArray && type.ElementType is not null)
+        {
+            return ContainsTypeParameter(type.ElementType);
+        }
+
+        if (type.IsFunction && type.FunctionType is not null)
+        {
+            foreach (TypeRef parameterType in
+                     type.FunctionType.ParameterTypes)
+            {
+                if (ContainsTypeParameter(parameterType))
+                {
+                    return true;
+                }
+            }
+
+            return ContainsTypeParameter(type.FunctionType.ReturnType);
+        }
+
+        return false;
     }
 
     /// <summary>取得数组元素类型；不是数组时抛出异常。</summary>
@@ -165,7 +215,8 @@ public static class TypeRefInfo
     public static bool CanExplicitConvert(TypeRef from, TypeRef to)
     {
         if (from.IsArray || to.IsArray ||
-            from.IsFunction || to.IsFunction)
+            from.IsFunction || to.IsFunction ||
+            from.IsTypeParameter || to.IsTypeParameter)
         {
             return false;
         }
@@ -281,6 +332,14 @@ public static class TypeRefInfo
                     functionType.ParameterTypes.Select(ToKeyword)) +
                 ") -> " +
                 ToKeyword(functionType.ReturnType);
+        }
+
+        if (type.Kind == TypeKind.TypeParameter)
+        {
+            return type.TypeParameterName ??
+                throw new ArgumentException(
+                    "类型参数缺少名称。",
+                    nameof(type));
         }
 
         return type.Kind switch
@@ -403,7 +462,7 @@ public static class TypeRefInfo
     {
         ArgumentNullException.ThrowIfNull(type);
 
-        if (type.IsArray || type.IsFunction)
+        if (type.IsArray || type.IsFunction || type.IsTypeParameter)
         {
             throw new ArgumentException(
                 "数组和函数类型没有标量编码。",

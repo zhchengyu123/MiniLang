@@ -219,6 +219,12 @@ public static class BytecodeSerializer
     {
         ArgumentNullException.ThrowIfNull(type);
 
+        if (TypeRefInfo.ContainsTypeParameter(type))
+        {
+            throw new BytecodeFormatException(
+                "泛型类型参数不能写入字节码模块。");
+        }
+
         if (!TypeRefInfo.IsValid(type))
         {
             throw new BytecodeFormatException("模块包含无效的类型。");

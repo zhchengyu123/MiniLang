@@ -29,8 +29,8 @@ minilang 命令行工具。
 - **MiniLang.Numerics**：任意精度十进制实数（`real`）数值库，使用可配置
   有效数字精度和十进制舍入，支持 NaN、正负无穷大、开方和乘方。
 - **MiniLang.Compiler**：将 `.ml` 源语言编译为字节码，支持函数、闭包、
-  递归、类型推导、结构类型、数组、文件模块、全局/局部作用域、控制流、
-  短路逻辑、内置函数和调试信息。
+  泛型函数、递归、类型推导、结构类型、数组、文件模块、全局/局部作用域、
+  控制流、短路逻辑、内置函数和调试信息。
 - **固定宽度数值类型**：支持 `i8`..`i128`、`u8`..`u128`、`f32`、`f64`
   和 Unicode 标量 `char`，包含类型后缀字面量、显式转换、范围检查和
   字节码/汇编往返。
@@ -48,6 +48,9 @@ minilang 命令行工具。
 - **模块系统**：每个 `.ml` 文件是模块，支持文件开头 `import "路径";` 和
   `模块名.成员名` 访问；编译时合并所有模块，禁止循环导入，导入模块只能
   包含声明，全局初始化按依赖顺序执行。
+- **泛型函数**：支持 `fn identity<T>(value: T) -> T` 形式的顶层泛型函数，
+  通过实参类型或目标函数/返回类型推导类型实参，并在编译期单态化生成具体
+  函数实例。
 - **MiniLang.Vm**：执行字节码，支持显式调用帧、运行时类型/栈检查、
   全局/局部初始化检查、逐指令跟踪，以及最大执行步数、调用帧数和
   操作数栈大小限制；支持函数值间接调用和闭包环境；运行时错误会附带调用栈。
@@ -86,6 +89,7 @@ dotnet run --project src/MiniLang.Cli -- run examples/functions.ml
 dotnet run --project src/MiniLang.Cli -- run examples/closures.ml
 dotnet run --project src/MiniLang.Cli -- run examples/function_arrays.ml
 dotnet run --project src/MiniLang.Cli -- run examples/modules/main.ml
+dotnet run --project src/MiniLang.Cli -- run examples/generics.ml
 dotnet run --project src/MiniLang.Cli -- compile examples/numbers.ml -o numbers.mlbc
 dotnet run --project src/MiniLang.Cli -- exec numbers.mlbc
 dotnet run --project src/MiniLang.Cli -- disasm numbers.mlbc
@@ -203,9 +207,9 @@ minilang help
 - [x] 后续扩展：结构类型表示与可变长度数组 `T[]`（第一版数组函数）。
 - [x] 后续扩展：默认数值字面量 `i32`/`f64` 与固定长度数组 `[T; N]`。
 - [x] 后续扩展：`typeof(expr)` 类型值与类型表达式。
-- [x] 后续扩展：函数类型、闭包、函数类型数组、一等函数、用户函数重载与
-  文件模块系统。
+- [x] 后续扩展：函数类型、闭包、函数类型数组、一等函数、用户函数重载、
+  文件模块系统与泛型函数。
 
 当前已定稿范围包含一维可变长度数组和固定长度数组；嵌套数组/二维数组、
-结构体、类、异常处理、泛型、用户
+结构体、类、异常处理、泛型类型/接口/约束、用户
 定义运算符尚未加入。`eval` 目前是一次性命令行入口，不保留会话状态。
