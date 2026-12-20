@@ -202,6 +202,15 @@ internal sealed partial class AssemblyParser
                     ref index,
                     lineNumber));
 
+            case TypeKind.Type:
+                return Value.FromType(ParseType(
+                    tokens,
+                    ref index,
+                    lineNumber,
+                    allowVoid: true,
+                    "类型值",
+                    ".const 类型值需要类型名。"));
+
             default:
                 throw Error(
                     lineNumber,

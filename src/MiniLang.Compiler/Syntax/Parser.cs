@@ -834,6 +834,11 @@ internal sealed class Parser
     {
         Token token = Current;
 
+        if (token.Kind == TokenKind.TypeOf)
+        {
+            return ParseTypeOfType();
+        }
+
         if (token.Kind == TokenKind.LeftBracket)
         {
             return ParseFixedArrayType();
@@ -870,6 +875,19 @@ internal sealed class Parser
         }
 
         return new TypeSyntax(token.Location, type);
+    }
+
+    private TypeSyntax ParseTypeOfType()
+    {
+        Token keyword = Advance();
+        Expect(
+            TokenKind.LeftParen,
+            "typeof 类型表达式需要 '('。");
+        Expression operand = ParseExpression();
+        Expect(
+            TokenKind.RightParen,
+            "typeof 类型表达式需要 ')'。");
+        return new TypeSyntax(keyword.Location, operand);
     }
 
     private TypeSyntax ParseFixedArrayType()

@@ -14,6 +14,7 @@ public sealed class CoreTypesTests
     {
         Assert.True(TypeRefInfo.IsValueType(TypeRef.Int));
         Assert.True(TypeRefInfo.IsValueType(TypeRef.String));
+        Assert.True(TypeRefInfo.IsValueType(TypeRef.Type));
         Assert.False(TypeRefInfo.IsValueType(TypeRef.Void));
         Assert.True(TypeRefInfo.IsValid(TypeRef.Void));
 
@@ -21,10 +22,13 @@ public sealed class CoreTypesTests
         Assert.Equal("real", TypeRefInfo.ToKeyword(TypeRef.Real));
         Assert.Equal("bool", TypeRefInfo.ToKeyword(TypeRef.Bool));
         Assert.Equal("string", TypeRefInfo.ToKeyword(TypeRef.String));
+        Assert.Equal("type", TypeRefInfo.ToKeyword(TypeRef.Type));
         Assert.Equal("void", TypeRefInfo.ToKeyword(TypeRef.Void));
 
         Assert.True(TypeRefInfo.TryParseKeyword("real", out TypeRef real));
         Assert.Equal(TypeRef.Real, real);
+        Assert.True(TypeRefInfo.TryParseKeyword("type", out TypeRef metaType));
+        Assert.Equal(TypeRef.Type, metaType);
         Assert.False(TypeRefInfo.TryParseKeyword("Real", out _));
         Assert.False(TypeRefInfo.TryParseKeyword("nope", out _));
     }
@@ -217,10 +221,49 @@ public sealed class CoreTypesTests
     }
 
     [Fact]
+    public void Value_SupportsFirstClassTypeValues()
+    {
+        TypeRef represented =
+            TypeRef.FixedArrayOf(TypeRef.I32, 2);
+        Value value = Value.FromType(represented);
+        Value same = Value.FromType(
+            TypeRef.FixedArrayOf(TypeRef.I32, 2));
+        Value different = Value.FromType(
+            TypeRef.FixedArrayOf(TypeRef.I32, 3));
+
+        Assert.Equal(TypeRef.Type, value.Type);
+        Assert.True(value.IsType);
+        Assert.Equal(represented, value.AsType());
+        Assert.Equal("[i32; 2]", value.ToString());
+        Assert.Equal(value, same);
+        Assert.NotEqual(value, different);
+        Assert.Equal(value.GetHashCode(), same.GetHashCode());
+
+        Value typeType = Value.FromType(TypeRef.Type);
+        Value voidType = Value.FromType(TypeRef.Void);
+        Assert.Equal("type", typeType.ToString());
+        Assert.Equal("void", voidType.ToString());
+
+        Assert.Throws<InvalidOperationException>(() => value.AsString());
+        Assert.Throws<InvalidOperationException>(() => Value.FromInt(1).AsType());
+
+        TypeRef typeArray = TypeRef.DynamicArrayOf(TypeRef.Type);
+        Assert.Equal("type[]", TypeRefInfo.ToKeyword(typeArray));
+        Assert.Equal(
+            20,
+            TypeRefInfo.GetScalarCode(TypeRef.Type));
+        Assert.True(
+            TypeRefInfo.TryGetScalarType(
+                20,
+                out TypeRef scalarType));
+        Assert.Equal(TypeRef.Type, scalarType);
+    }
+
+    [Fact]
     public void BuiltinCatalog_ContainsStableIdsAndSymbols()
     {
-        Assert.Equal(40, BuiltinCatalog.All.Count);
-        Assert.Equal(40, BuiltinCatalog.All.Select(item => item.Id).Distinct().Count());
+        Assert.Equal(42, BuiltinCatalog.All.Count);
+        Assert.Equal(42, BuiltinCatalog.All.Select(item => item.Id).Distinct().Count());
 
         string[] expectedSymbols =
         [
@@ -263,7 +306,9 @@ public sealed class CoreTypesTests
             "to_string_u128",
             "to_string_f32",
             "to_string_f64",
-            "to_string_char"
+            "to_string_char",
+            "print_type",
+            "to_string_type"
         ];
 
         Assert.Equal(
@@ -282,8 +327,8 @@ public sealed class CoreTypesTests
         Assert.Equal(TypeRef.Real, sqrt.ParameterTypes[0]);
         Assert.Equal(TypeRef.Real, sqrt.ReturnType);
 
-        Assert.Equal(17, BuiltinCatalog.FindOverloads("print").Count);
-        Assert.Equal(16, BuiltinCatalog.FindOverloads("toString").Count);
+        Assert.Equal(18, BuiltinCatalog.FindOverloads("print").Count);
+        Assert.Equal(17, BuiltinCatalog.FindOverloads("toString").Count);
         Assert.Empty(BuiltinCatalog.FindOverloads("notBuiltin"));
         Assert.False(BuiltinCatalog.TryGetById((BuiltinId)999, out _));
         Assert.Throws<ArgumentOutOfRangeException>(

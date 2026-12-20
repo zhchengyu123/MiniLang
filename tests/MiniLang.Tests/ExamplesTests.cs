@@ -44,6 +44,10 @@ public sealed class ExamplesTests
         (
             "fixed_arrays.ml",
             "3\n20\n25\ntrue\n2\n2\n7\n0\n"
+        ),
+        (
+            "type_values.ml",
+            "[i32; 2]\ntrue\nf64\n40\ntype\n30\n"
         )
     ];
 

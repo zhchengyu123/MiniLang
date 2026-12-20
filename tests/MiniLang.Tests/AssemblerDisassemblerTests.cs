@@ -833,6 +833,61 @@ public sealed class AssemblerDisassemblerTests
     }
 
     [Fact]
+    public void Assembler_TypeValuesAndMetaTypeRoundTrip()
+    {
+        string source = Text(
+            ".precision 50",
+            ".entry main",
+            ".const c0: type = [i32; 2]",
+            ".const c1: type = type",
+            ".const c2: type = void",
+            ".func main() -> void",
+            "    push c0",
+            "    call_builtin print_type, 1",
+            "    push c1",
+            "    call_builtin to_string_type, 1",
+            "    call_builtin print_string, 1",
+            "    push c2",
+            "    call_builtin print_type, 1",
+            "    return_void",
+            ".endfunc",
+            ".func echoType(value: type) -> type",
+            "    load_local value",
+            "    return",
+            ".endfunc");
+        BytecodeModule module = Assemble(source);
+
+        Assert.Equal(TypeRef.Type, module.Constants[0].Type);
+        Assert.Equal(
+            Value.FromType(
+                TypeRef.FixedArrayOf(TypeRef.I32, 2)),
+            module.Constants[0]);
+        Assert.Equal(Value.FromType(TypeRef.Type), module.Constants[1]);
+        Assert.Equal(Value.FromType(TypeRef.Void), module.Constants[2]);
+        Assert.Equal(
+            TypeRef.Type,
+            module.Functions[1].ParameterTypes[0]);
+        Assert.Equal(
+            TypeRef.Type,
+            module.Functions[1].ReturnType);
+        Assert.Equal("[i32; 2]\ntype\nvoid\n", Execute(module));
+
+        string disassembly = Disassemble(module);
+        Assert.Contains(".const c0: type = [i32; 2]", disassembly);
+        Assert.Contains(".const c1: type = type", disassembly);
+        Assert.Contains(".func echoType(value: type) -> type", disassembly);
+
+        BytecodeModule reassembled = Assemble(disassembly);
+
+        Assert.Equal(
+            BytecodeSerializer.Serialize(module),
+            BytecodeSerializer.Serialize(reassembled));
+        Assert.Equal(
+            "[i32; 2]\ntype\nvoid\n",
+            Execute(reassembled));
+    }
+
+    [Fact]
     public void Assembler_RejectsInvalidArrayText()
     {
         string[][] invalidSources =

@@ -72,7 +72,8 @@ internal sealed class FunctionSymbol
         IReadOnlyList<TypeRef> parameterTypes,
         IReadOnlyList<string> parameterNames,
         bool isReturnTypeInferred,
-        bool isSignatureAvailable)
+        bool isSignatureAvailable,
+        bool isSignatureDeferred = false)
     {
         ArgumentNullException.ThrowIfNull(parameterTypes);
         ArgumentNullException.ThrowIfNull(parameterNames);
@@ -85,6 +86,7 @@ internal sealed class FunctionSymbol
         ParameterNames = parameterNames.ToArray();
         IsReturnTypeInferred = isReturnTypeInferred;
         IsSignatureAvailable = isSignatureAvailable;
+        IsSignatureDeferred = isSignatureDeferred;
 
         if (ParameterTypes.Count != ParameterNames.Count)
         {
@@ -105,7 +107,10 @@ internal sealed class FunctionSymbol
 
     public bool IsSignatureAvailable { get; private set; }
 
-    public IReadOnlyList<TypeRef> ParameterTypes { get; }
+    /// <summary>签名是否包含需要绑定阶段解析的 typeof 类型表达式。</summary>
+    public bool IsSignatureDeferred { get; }
+
+    public IReadOnlyList<TypeRef> ParameterTypes { get; private set; }
 
     public IReadOnlyList<string> ParameterNames { get; }
 
@@ -123,6 +128,54 @@ internal sealed class FunctionSymbol
         {
             throw new InvalidOperationException(
                 "只有省略返回类型的函数才能设置推导返回类型。");
+        }
+
+        ReturnType = returnType;
+        IsSignatureAvailable = true;
+    }
+
+    /// <summary>
+    /// 设置延迟解析的函数签名。推导返回类型的函数只设置参数类型，
+    /// 等待函数体完成后由 SetInferredReturnType 设置返回类型。
+    /// </summary>
+    public void SetDeferredSignature(
+        IReadOnlyList<TypeRef> parameterTypes,
+        TypeRef? returnType)
+    {
+        ArgumentNullException.ThrowIfNull(parameterTypes);
+
+        if (!IsSignatureDeferred)
+        {
+            throw new InvalidOperationException(
+                "函数签名不包含待解析的类型表达式。");
+        }
+
+        if (parameterTypes.Count != ParameterNames.Count)
+        {
+            throw new ArgumentException(
+                "函数参数类型数量与参数名称数量不一致。",
+                nameof(parameterTypes));
+        }
+
+        ParameterTypes = parameterTypes.ToArray();
+
+        if (IsReturnTypeInferred)
+        {
+            if (returnType is not null)
+            {
+                throw new ArgumentException(
+                    "推导返回类型的函数不能同时设置返回类型。",
+                    nameof(returnType));
+            }
+
+            return;
+        }
+
+        if (returnType is null)
+        {
+            throw new ArgumentException(
+                "显式返回类型的函数必须提供返回类型。",
+                nameof(returnType));
         }
 
         ReturnType = returnType;

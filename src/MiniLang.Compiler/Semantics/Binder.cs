@@ -54,6 +54,7 @@ internal sealed class Binder
     private readonly List<GlobalVariableSymbol> _globals = new();
     private readonly Dictionary<int, HashSet<int>> _callEdges = new();
     private FunctionSymbol? _entryFunction;
+    private int _typeQueryDepth;
     private FunctionContext? _context;
 
     public Binder(CompilationUnit unit, CompileOptions options)
@@ -165,8 +166,14 @@ internal sealed class Binder
 
             ValidateParameters(declaration);
 
+            bool hasDeferredSignature =
+                declaration.Parameters.Any(
+                    parameter => parameter.Type.Type is null) ||
+                (declaration.ReturnTypeSyntax is not null &&
+                 declaration.ReturnTypeSyntax.Type is null);
+
             TypeRef[] parameterTypes = declaration.Parameters
-                .Select(parameter => parameter.Type.Type)
+                .Select(parameter => parameter.Type.Type ?? TypeRef.Void)
                 .ToArray();
             string[] parameterNames = declaration.Parameters
                 .Select(parameter => parameter.Name)
@@ -185,7 +192,9 @@ internal sealed class Binder
                 parameterTypes,
                 parameterNames,
                 isReturnTypeInferred,
-                isSignatureAvailable: !isReturnTypeInferred);
+                isSignatureAvailable:
+                    !isReturnTypeInferred && !hasDeferredSignature,
+                isSignatureDeferred: hasDeferredSignature);
 
             symbol.Declaration = declaration;
             declaration.Symbol = symbol;
@@ -218,7 +227,8 @@ internal sealed class Binder
                     "'（函数 '" + declaration.Name + "'）。");
             }
 
-            if (!TypeRefInfo.IsValueType(parameter.Type.Type))
+            if (parameter.Type.Type is TypeRef parameterType &&
+                !TypeRefInfo.IsValueType(parameterType))
             {
                 throw Error(
                     parameter.Type.Location,
@@ -253,7 +263,9 @@ internal sealed class Binder
 
     private TypeRef BindVariableType(VariableDeclarationSyntax syntax)
     {
-        TypeRef? declaredType = syntax.Type?.Type;
+        TypeRef? declaredType = syntax.Type is null
+            ? null
+            : ResolveType(syntax.Type);
 
         if (declaredType is not null &&
             !TypeRefInfo.IsValueType(declaredType))
@@ -324,6 +336,11 @@ internal sealed class Binder
             throw new InvalidOperationException(
                 "函数声明尚未分配函数符号。");
 
+        if (symbol.IsSignatureDeferred)
+        {
+            ResolveDeferredSignature(declaration, symbol);
+        }
+
         FunctionContext? previousContext = _context;
         var context = new FunctionContext(
             symbol,
@@ -363,6 +380,38 @@ internal sealed class Binder
         {
             _context = previousContext;
         }
+    }
+
+    private void ResolveDeferredSignature(
+        FunctionDeclaration declaration,
+        FunctionSymbol symbol)
+    {
+        TypeRef[] parameterTypes =
+            new TypeRef[declaration.Parameters.Count];
+
+        for (int index = 0;
+             index < declaration.Parameters.Count;
+             index++)
+        {
+            parameterTypes[index] =
+                ResolveType(declaration.Parameters[index].Type);
+        }
+
+        TypeRef? returnType = null;
+
+        if (!symbol.IsReturnTypeInferred)
+        {
+            if (declaration.ReturnTypeSyntax is null)
+            {
+                throw new InvalidOperationException(
+                    "显式返回类型的函数缺少返回类型语法。");
+            }
+
+            returnType = ResolveType(declaration.ReturnTypeSyntax);
+        }
+
+        ValidateParameters(declaration);
+        symbol.SetDeferredSignature(parameterTypes, returnType);
     }
 
     private void FinalizeFunction(
@@ -815,8 +864,47 @@ internal sealed class Binder
 
     private TypeRef BindTypeOfExpression(TypeOfExpression expression)
     {
-        BindExpression(expression.Operand);
-        return TypeRef.String;
+        _typeQueryDepth++;
+
+        try
+        {
+            BindExpression(expression.Operand);
+        }
+        finally
+        {
+            _typeQueryDepth--;
+        }
+
+        return TypeRef.Type;
+    }
+
+    private TypeRef ResolveType(TypeSyntax syntax)
+    {
+        ArgumentNullException.ThrowIfNull(syntax);
+
+        if (syntax.Type is TypeRef resolved)
+        {
+            return resolved;
+        }
+
+        if (syntax.TypeExpression is null)
+        {
+            throw new InvalidOperationException(
+                "类型语法既没有已解析类型，也没有类型表达式。");
+        }
+
+        _typeQueryDepth++;
+
+        try
+        {
+            TypeRef type = BindExpression(syntax.TypeExpression);
+            syntax.Resolve(type);
+            return type;
+        }
+        finally
+        {
+            _typeQueryDepth--;
+        }
     }
 
     private TypeRef BindArrayLiteral(
@@ -1415,6 +1503,15 @@ internal sealed class Binder
         {
             if (!function.IsSignatureAvailable)
             {
+                if (function.IsSignatureDeferred &&
+                    !function.IsReturnTypeInferred)
+                {
+                    throw Error(
+                        expression.Location,
+                        "函数 '" + expression.Name +
+                        "' 的签名使用了 typeof 类型表达式，只能在函数声明位置之后调用。");
+                }
+
                 throw Error(
                     expression.Location,
                     "函数 '" + expression.Name +
@@ -1827,6 +1924,11 @@ internal sealed class Binder
 
     private void AddCallEdge(int targetFunctionId)
     {
+        if (_typeQueryDepth > 0)
+        {
+            return;
+        }
+
         int? callerFunctionId = _context?.CallerFunctionId;
 
         if (callerFunctionId is null)

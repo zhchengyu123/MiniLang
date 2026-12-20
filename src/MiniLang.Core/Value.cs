@@ -19,6 +19,7 @@ public readonly struct Value : IEquatable<Value>
     private readonly bool _boolValue;
     private readonly string? _stringValue;
     private readonly ArrayValue? _arrayValue;
+    private readonly TypeRef? _typeValue;
 
     private Value(
         TypeRef type,
@@ -27,7 +28,8 @@ public readonly struct Value : IEquatable<Value>
         double floatingValue,
         bool boolValue,
         string? stringValue,
-        ArrayValue? arrayValue = null)
+        ArrayValue? arrayValue = null,
+        TypeRef? typeValue = null)
     {
         _type = type;
         _intValue = intValue;
@@ -36,6 +38,7 @@ public readonly struct Value : IEquatable<Value>
         _boolValue = boolValue;
         _stringValue = stringValue;
         _arrayValue = arrayValue;
+        _typeValue = typeValue;
     }
 
     /// <summary>值的类型；未初始化的 Value 默认视为 int 零。</summary>
@@ -58,6 +61,9 @@ public readonly struct Value : IEquatable<Value>
 
     /// <summary>是否为数组。</summary>
     public bool IsArray => Type.IsArray;
+
+    /// <summary>是否为一等类型值。</summary>
+    public bool IsType => Type.Kind == TypeKind.Type;
 
     /// <summary>创建 int 值。</summary>
     public static Value FromInt(BigInteger value)
@@ -207,6 +213,28 @@ public readonly struct Value : IEquatable<Value>
             value);
     }
 
+    /// <summary>创建一等类型值；负载是它表示的类型。</summary>
+    public static Value FromType(TypeRef value)
+    {
+        ArgumentNullException.ThrowIfNull(value);
+
+        if (!TypeRefInfo.IsValid(value))
+        {
+            throw new ArgumentException(
+                "类型值表示的类型无效。",
+                nameof(value));
+        }
+
+        return new Value(
+            TypeRef.Type,
+            BigInteger.Zero,
+            null,
+            0.0,
+            false,
+            null,
+            typeValue: value);
+    }
+
     /// <summary>按 int 读取值；类型不匹配时抛出 InvalidOperationException。</summary>
     public BigInteger AsInt()
     {
@@ -280,6 +308,18 @@ public readonly struct Value : IEquatable<Value>
         return _arrayValue;
     }
 
+    /// <summary>读取一等类型值表示的类型。</summary>
+    public TypeRef AsType()
+    {
+        if (!IsType || _typeValue is null)
+        {
+            throw new InvalidOperationException(
+                "Value 的类型是 " + Type + "，不是类型值。");
+        }
+
+        return _typeValue;
+    }
+
     /// <summary>
     /// 结构相等：
     /// - 类型必须结构相同；
@@ -322,6 +362,7 @@ public readonly struct Value : IEquatable<Value>
                     _floatingValue) ==
                 BitConverter.DoubleToInt64Bits(
                     other._floatingValue),
+            TypeKind.Type => Equals(_typeValue, other._typeValue),
             _ => false
         };
     }
@@ -363,6 +404,7 @@ public readonly struct Value : IEquatable<Value>
             TypeKind.F64 => HashCode.Combine(
                 Type,
                 BitConverter.DoubleToInt64Bits(_floatingValue)),
+            TypeKind.Type => HashCode.Combine(Type, _typeValue),
             _ => HashCode.Combine(Type)
         };
     }
@@ -391,6 +433,7 @@ public readonly struct Value : IEquatable<Value>
             TypeKind.Char => char.ConvertFromUtf32(AsChar()),
             TypeKind.F32 => FormatSingle((float)_floatingValue),
             TypeKind.F64 => FormatDouble(_floatingValue),
+            TypeKind.Type => TypeRefInfo.ToKeyword(_typeValue!),
             _ => string.Empty
         };
     }

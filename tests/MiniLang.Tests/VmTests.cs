@@ -1280,6 +1280,73 @@ public sealed class VmTests
             Run(source));
     }
 
+    [Fact]
+    public void Vm_TypeValuesSupportVariablesArraysEqualityAndBuiltins()
+    {
+        const string source = """
+            fn describe(value: type) -> string {
+                return toString(value);
+            }
+            fn typeOfOne() -> type {
+                return typeof(1);
+            }
+            var t: type = typeof(1);
+            var types: type[] = [typeof(1), typeof(1.5)];
+            var fixedTypes: [type; 2] = [typeof(1), typeof(1.5)];
+            print(t == typeof(1));
+            print(t != typeof(1int));
+            print(types[0] == typeof(1));
+            print(types[1]);
+            print(fixedTypes[1]);
+            print(describe(typeof(types)));
+            print(typeOfOne() == typeof(1));
+            """;
+
+        Assert.Equal(
+            "true\ntrue\ntrue\nf64\nf64\ntype[]\ntrue\n",
+            Run(source));
+    }
+
+    [Fact]
+    public void Vm_TypeExpressionsResolveWithoutEvaluatingOperands()
+    {
+        const string source = """
+            fn sideEffect() -> i32 {
+                print("called");
+                return 1;
+            }
+            var sample = 1;
+            var inferred: typeof(sample) = 2;
+            var effect: typeof(sideEffect()) = 5;
+            var fixedValues: [i32; 2] = [1, 2];
+            var fixedCopy: typeof(fixedValues) = [3, 4];
+            fn identity(value: typeof(sample)) -> typeof(sample) {
+                var local: typeof(value) = value;
+                return local;
+            }
+            fn show(value: typeof(sample)) {
+                print(value);
+            }
+            fn fact(n: typeof(sample)) -> typeof(sample) {
+                if (n <= 1) {
+                    return 1;
+                }
+                return n * fact(n - 1);
+            }
+            print(inferred);
+            print(effect);
+            print(fixedCopy[1]);
+            print(identity(6));
+            var typeValue = typeof(1);
+            var typeCopy: typeof(typeValue) = typeValue;
+            print(typeCopy == typeValue);
+            show(7);
+            print(fact(5));
+            """;
+
+        Assert.Equal("2\n5\n4\n6\ntrue\n7\n120\n", Run(source));
+    }
+
     private static BytecodeModule Compile(
         string source,
         bool includeDebugInfo = false,

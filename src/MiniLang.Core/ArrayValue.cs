@@ -155,6 +155,9 @@ public sealed class ArrayValue
             case TypeKind.Char:
                 return Value.FromChar(0);
 
+            case TypeKind.Type:
+                return Value.FromType(TypeRef.Void);
+
             case TypeKind.Array:
                 return Value.FromArray(new ArrayValue(type));
 

@@ -73,6 +73,7 @@
 | 15 | `f32` |
 | 16 | `f64` |
 | 17 | `char` |
+| 20 | `type` |
 
 数组标签 18/19 不是标量编码；数组类型可以按上述规则递归嵌套。解码器限制
 数组类型嵌套深度为 64 层。当前源语言开放可变长度数组 `T[]` 和固定长度
@@ -80,11 +81,12 @@
 字节码格式保留，供后续阶段使用。
 
 全局变量、函数参数、局部变量和返回值字段使用完整的递归类型编码。
-常量池只允许标量值（0..3 和 5..17）；`void` 只能作为函数返回类型，数组
-不能作为常量。
+常量池只允许标量值（0..3、5..17 和 20）；其中 20 表示一等类型值。
+`void` 只能作为函数返回类型，数组不能作为常量。`type` 类型编码 20
+用于类型值本身，数组元素也可以使用它。
 
 模块格式版本仍为 1；只含标量类型的旧模块使用相同的标量编码。数组类型
-使用新增的 18/19 标签。
+使用新增的 18/19 标签；类型值类型使用 20 标签。
 
 ## 4. 常量池
 
@@ -161,6 +163,21 @@ f64: [u8 type=16][u64 bits]
 
 运行时使用 IEEE 754 binary32/binary64 语义；NaN 在 `Value` 中会被
 规范化保存，因此模块序列化结果是确定的。
+
+### 4.6 type 类型值常量
+
+类型值常量的类型标签是 20，后面跟一个完整的类型编码，表示该类型值
+所代表的类型：
+
+```text
+[u8 type=20][type encoding]
+```
+
+- 类型值可以表示 `void`、数组类型或 `type` 自身；
+- 表示的类型必须通过类型编码校验；数组不能直接作为常量，但类型值可以
+  表示数组类型；
+- 源程序中的类型值常量来自 `typeof(expr)` 对应的静态类型，操作数表达式
+  不会在运行时求值。
 
 ## 5. 全局变量表
 
@@ -337,6 +354,8 @@ f64: [u8 type=16][u64 bits]
 | 37 | `to_string_f32` | `toString` | f32 | string |
 | 38 | `to_string_f64` | `toString` | f64 | string |
 | 39 | `to_string_char` | `toString` | char | string |
+| 40 | `print_type` | `print` | type | void |
+| 41 | `to_string_type` | `toString` | type | string |
 
 数组内建函数（`len`、`push`、`pop`、`insert`、`remove`、`clear`、
 `isEmpty`、`contains`、`indexOf`）不在内置函数 ID 表中；它们由翻译器
@@ -368,10 +387,11 @@ for each function in function table order:
 - `BytecodeSerializer.Serialize` 在写入前调用 `ModuleValidator.Validate`；
 - `BytecodeSerializer.Deserialize` 读取后也调用 `ModuleValidator.Validate`；
 - 模块校验还要求：常量类型为值类型、有限非零实常量的有效数字位数不超过
-  模块精度、全局名唯一、函数名唯一、参数/局部变量名在函数内唯一且都符合
-  `IdentifierRules`；
+  模块精度、类型值常量的负载是有效类型、全局名唯一、函数名唯一、
+  参数/局部变量名在函数内唯一且都符合 `IdentifierRules`；
 - 数组不能作为常量；`array_new`/`array_repeat`/`array_new_fixed`/
-  `array_repeat_fixed` 的元素类型操作数必须是标量值类型编码；
+  `array_repeat_fixed` 的元素类型操作数必须是标量值类型编码，包含
+  `type`（代码 20）；
 - 模块校验不执行静态栈类型检查；VM 在运行时检查操作数类型、栈形状、
   局部/全局初始化状态和函数返回约定；
 - 运行失败时，`.mlbc` 可通过调试信息定位到源文件；

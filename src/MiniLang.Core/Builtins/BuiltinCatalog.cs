@@ -92,7 +92,12 @@ public static class BuiltinCatalog
         new(BuiltinId.ToStringF64, "to_string_f64", "toString",
             [TypeRef.F64], TypeRef.String),
         new(BuiltinId.ToStringChar, "to_string_char", "toString",
-            [TypeRef.Char], TypeRef.String)
+            [TypeRef.Char], TypeRef.String),
+
+        new(BuiltinId.PrintType, "print_type", "print",
+            [TypeRef.Type], TypeRef.Void),
+        new(BuiltinId.ToStringType, "to_string_type", "toString",
+            [TypeRef.Type], TypeRef.String)
     ];
 
     private static readonly IReadOnlyList<BuiltinDescriptor> DescriptorList =

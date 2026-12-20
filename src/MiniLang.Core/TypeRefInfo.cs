@@ -253,6 +253,7 @@ public static class TypeRefInfo
             TypeKind.F32 => "f32",
             TypeKind.F64 => "f64",
             TypeKind.Char => "char",
+            TypeKind.Type => "type",
             _ => throw new ArgumentOutOfRangeException(
                 nameof(type),
                 type,
@@ -337,6 +338,10 @@ public static class TypeRefInfo
                 type = TypeRef.Char;
                 return true;
 
+            case "type":
+                type = TypeRef.Type;
+                return true;
+
             default:
                 type = null!;
                 return false;
@@ -381,6 +386,7 @@ public static class TypeRefInfo
             15 => TypeRef.F32,
             16 => TypeRef.F64,
             17 => TypeRef.Char,
+            20 => TypeRef.Type,
             _ => null!
         };
 

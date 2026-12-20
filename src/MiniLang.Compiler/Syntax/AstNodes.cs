@@ -126,7 +126,35 @@ internal sealed class TypeSyntax : AstNode
         Type = type;
     }
 
-    public TypeRef Type { get; }
+    public TypeSyntax(SourceLocation location, Expression typeExpression)
+        : base(location)
+    {
+        ArgumentNullException.ThrowIfNull(typeExpression);
+        TypeExpression = typeExpression;
+    }
+
+    /// <summary>
+    /// 已解析的类型；使用 typeof 类型表达式时在绑定阶段解析。
+    /// </summary>
+    public TypeRef? Type { get; private set; }
+
+    /// <summary>typeof 类型表达式中的操作数表达式；普通类型为 null。</summary>
+    public Expression? TypeExpression { get; }
+
+    public bool IsTypeExpression => TypeExpression is not null;
+
+    public void Resolve(TypeRef type)
+    {
+        ArgumentNullException.ThrowIfNull(type);
+
+        if (Type is not null)
+        {
+            throw new InvalidOperationException(
+                "类型语法已经解析。");
+        }
+
+        Type = type;
+    }
 }
 
 internal sealed class VariableDeclarationSyntax : AstNode

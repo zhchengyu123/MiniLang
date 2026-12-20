@@ -72,6 +72,9 @@
 .const letter: char = 65
 .const ok: bool = true
 .const message: string = "hello"
+.const meta: type = [i32; 2]
+.const metaType: type = type
+.const voidType: type = void
 ```
 
 每个 `.const` 向常量池追加一个条目，**不进行去重**。常量名只在汇编文本中
@@ -91,9 +94,12 @@
   标量值；汇编文本和反汇编输出都使用码点形式，而不是字符字面量；
 - `bool`：`true` 或 `false`；
 - `string`：双引号字符串，支持 `\"`、`\\`、`\n`、`\r`、`\t`、`\uXXXX`。
+- `type`：一个类型名或类型语法，例如 `i32`、`i32[]`、`[i32; 2]`、`type`；
+  类型值可以表示 `void`、数组和 `type` 自身。
 
 数组类型记作 `T[]`（可变长度）或 `[T; N]`（固定长度，例如 `[i32; 2]`），
-但数组是运行时值，不能用于 `.const`。可变长度数组由 `array_new` /
+但数组本身是运行时值，不能用于 `.const`；类型值常量可以表示数组类型。
+可变长度数组由 `array_new` /
 `array_repeat` 创建，固定长度数组由 `array_new_fixed` /
 `array_repeat_fixed` 创建。当前只支持标量元素类型，嵌套数组类型尚未开放。
 固定长度类型 `[T; N]` 中的分号属于类型语法；它位于方括号内，不会被当作
@@ -206,15 +212,16 @@ return_void
 
 内置符号名与 ID 的完整对应表见 [bytecode.md](bytecode.md)，例如
 `print_int`、`print_i32`、`print_f64`、`print_char`、`abs_real`、
-`sqrt_real`、`to_string_int`、`to_string_char`。
+`sqrt_real`、`to_string_int`、`to_string_char`、`print_type`、
+`to_string_type`。
 
 汇编器不进行静态栈类型检查。符号、索引、调用数量和内置符号会在第二遍
 解析；栈形状和实际类型由 VM 在运行时检查。因此，某些结构合法但栈类型
 不匹配的 `.mlasm` 仍能汇编成功，但执行时会报告运行时错误。
 
-数组元素类型操作数只接受标量类型名，例如 `array_new i32, 2`、
-`array_repeat i32`、`array_new_fixed i32, 2`、`array_repeat_fixed i32, 2`；
-数组元素值在运行时按元素类型检查。
+数组元素类型操作数只接受标量类型名（包括 `type`），例如 `array_new i32, 2`、
+`array_repeat i32`、`array_new_fixed i32, 2`、`array_repeat_fixed i32, 2`、
+`array_new type, 2`；数组元素值在运行时按元素类型检查。
 
 ## 3. 字面量细节
 
@@ -231,6 +238,7 @@ return_void
 - `bool` 只接受小写 `true`、`false`；
 - `string` 和 `.file` 路径使用双引号；支持的转义为
   `\"`、`\\`、`\n`、`\r`、`\t`、`\uXXXX`；
+- `type` 常量使用类型语法，例如 `[i32; 2]` 或 `type`；
 - 未知转义、未闭合字符串、未知字符、未知指令/伪指令都会产生带
   行列号的汇编错误。
 
@@ -270,7 +278,7 @@ return_void
 - 常量名固定生成 `c0`、`c1`...；跳转目标标签按目标指令索引升序固定生成
   `L0`、`L1`...，且只生成被 `jump`/`jump_if_false` 引用的标签；
 - `.precision` 总是输出；
-- 函数头参数写成 `name: type`，多个参数用 `, ` 分隔：
+- 函数头参数写成 `name: <类型>`，多个参数用 `, ` 分隔：
   `.func add(a: int, b: int) -> int`；
 - `.func`、`.endfunc` 和标签顶格；
 - `.local`、`.loc` 和指令缩进 4 个空格；
@@ -282,7 +290,7 @@ return_void
 - `real` 常量使用与 `toString(real)` / `print(real)` 相同的格式；
   `int` 和固定宽度整数使用十进制，固定宽度浮点使用能够唯一还原该值的
   最短十进制表示（有限整数值补 `.0`），`char` 使用十进制码点，
-  `bool` 使用 `true`/`false`。
+  `bool` 使用 `true`/`false`，`type` 输出其表示类型的规范名称。
 - 数组类型输出为 `T[]` 或 `[T; N]` 形式；`array_new i32, 2`、
   `array_repeat i32`、`array_new_fixed i32, 2` 和
   `array_repeat_fixed i32, 2` 使用第 2 节的文本形式。

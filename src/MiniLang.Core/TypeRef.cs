@@ -1,8 +1,9 @@
 namespace MiniLang.Core;
 
 /// <summary>
-/// 类型种类。标量类型的数值与 .mlbc 中的类型编码保持一致：
-/// 0 = int，1 = real，2 = bool，3 = string，4 = void，5..17 = 固定宽度类型和 char。
+/// 类型种类。标量值类型的数值与 .mlbc 中的类型编码保持一致：
+/// 0 = int，1 = real，2 = bool，3 = string，4 = void，5..17 = 固定宽度类型和 char，
+/// 18 = 数组；19 保留给固定长度数组编码；20 = 一等类型值类型。
 /// </summary>
 public enum TypeKind
 {
@@ -26,7 +27,10 @@ public enum TypeKind
     Char = 17,
 
     /// <summary>数组类型；具体元素类型和固定长度由 TypeRef 的其他属性描述。</summary>
-    Array = 18
+    Array = 18,
+
+    /// <summary>一等类型值的类型；具体表示的类型由 Value 的类型负载描述。</summary>
+    Type = 20
 }
 
 /// <summary>
@@ -101,6 +105,9 @@ public sealed record TypeRef
     public static TypeRef F64 { get; } = new(TypeKind.F64);
 
     public static TypeRef Char { get; } = new(TypeKind.Char);
+
+    /// <summary>一等类型值（typeof 的结果）的类型。</summary>
+    public static TypeRef Type { get; } = new(TypeKind.Type);
 
     /// <summary>创建可变长度数组类型。</summary>
     public static TypeRef DynamicArrayOf(TypeRef elementType)

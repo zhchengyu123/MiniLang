@@ -17,6 +17,7 @@ dotnet run --project src/MiniLang.Cli -- run examples/control.ml
 dotnet run --project src/MiniLang.Cli -- run examples/fixed_types.ml
 dotnet run --project src/MiniLang.Cli -- run examples/arrays.ml
 dotnet run --project src/MiniLang.Cli -- run examples/fixed_arrays.ml
+dotnet run --project src/MiniLang.Cli -- run examples/type_values.ml
 ```
 
 `hello.ml` 输出：
@@ -97,6 +98,17 @@ true
 2
 7
 0
+```
+
+`type_values.ml` 输出：
+
+```text
+[i32; 2]
+true
+f64
+40
+type
+30
 ```
 
 汇编示例：

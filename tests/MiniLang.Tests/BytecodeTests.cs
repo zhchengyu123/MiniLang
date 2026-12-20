@@ -463,6 +463,42 @@ public sealed class BytecodeTests
     }
 
     [Fact]
+    public void BytecodeSerializer_RoundTripsTypeValuesAndMetaType()
+    {
+        TypeRef typeArray = TypeRef.DynamicArrayOf(TypeRef.Type);
+        var module = new BytecodeModule(
+            50,
+            0,
+            new[]
+            {
+                Value.FromType(
+                    TypeRef.FixedArrayOf(TypeRef.I32, 2)),
+                Value.FromType(TypeRef.Void),
+                Value.FromType(TypeRef.Type)
+            },
+            new[]
+            {
+                new GlobalInfo("types", typeArray),
+                new GlobalInfo("meta", TypeRef.Type)
+            },
+            new[]
+            {
+                Entry(new Instruction(OpCode.ReturnVoid))
+            });
+
+        byte[] bytes = BytecodeSerializer.Serialize(module);
+        BytecodeModule loaded = BytecodeSerializer.Deserialize(bytes);
+
+        AssertModulesEqual(module, loaded);
+        Assert.Equal(bytes, BytecodeSerializer.Serialize(loaded));
+        Assert.Equal("[i32; 2]", loaded.Constants[0].ToString());
+        Assert.Equal("void", loaded.Constants[1].ToString());
+        Assert.Equal("type", loaded.Constants[2].ToString());
+        Assert.Equal("type[]", TypeRefInfo.ToKeyword(loaded.Globals[0].Type));
+        Assert.Equal(TypeRef.Type, loaded.Globals[1].Type);
+    }
+
+    [Fact]
     public void ModuleValidator_RejectsArrayConstants()
     {
         var array = new ArrayValue(
@@ -506,6 +542,10 @@ public sealed class BytecodeTests
                     new Instruction(
                         OpCode.ArrayRepeatFixed,
                         TypeRefInfo.GetScalarCode(TypeRef.String),
+                        0),
+                    new Instruction(
+                        OpCode.ArrayNew,
+                        TypeRefInfo.GetScalarCode(TypeRef.Type),
                         0),
                     new Instruction(OpCode.ReturnVoid))
             });

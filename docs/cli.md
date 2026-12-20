@@ -67,6 +67,7 @@ minilang run examples/control.ml --trace --max-steps 1000
 minilang run examples/fib.ml --max-depth 512 --max-stack 4096
 minilang run examples/arrays.ml --max-array-length 100
 minilang run examples/fixed_arrays.ml
+minilang run examples/type_values.ml
 ```
 
 ### 2.2 `check`

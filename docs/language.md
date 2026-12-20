@@ -19,7 +19,8 @@
    `var`、`fn`、`if`、`else`、`while`、`for`、`return`、
    `break`、`continue`、`true`、`false`、`int`、`real`、
    `bool`、`string`、`void`、`i8`、`i16`、`i32`、`i64`、`i128`、
-   `u8`、`u16`、`u32`、`u64`、`u128`、`f32`、`f64`、`char`、`typeof`。
+   `u8`、`u16`、`u32`、`u64`、`u128`、`f32`、`f64`、`char`、`type`、
+   `typeof`。
 
 ### 1.2 字面量
 
@@ -61,10 +62,11 @@ GlobalVarDecl  := "var" Ident [ ":" Type ] "=" Expression ";"
 
 Type           := ScalarType [ "[]" ]
                 | "[" ScalarType ";" IntegerLiteral "]"
+                | "typeof" "(" Expression ")"
 ScalarType     := "int" | "real" | "bool" | "string" | "void"
                 | "i8" | "i16" | "i32" | "i64" | "i128"
                 | "u8" | "u16" | "u32" | "u64" | "u128"
-                | "f32" | "f64" | "char"
+                | "f32" | "f64" | "char" | "type"
 Statement      := Block
                 | VarDeclStmt
                 | EmptyStmt
@@ -127,6 +129,11 @@ ExpressionList := Expression ("," Expression)*
 - 当前不支持嵌套数组类型；`T[]` 和 `[T; N]` 的元素类型 `T` 只能是标量
   类型，且不能是 `void`。`[T; N]` 中的 `N` 必须是非负整数常量（可带整数
   类型后缀，值必须在 32 位有符号整数范围内）。
+- `type` 是一等类型值的类型；类型值可以存储、传递、返回、比较，见 7.4 节。
+- 类型位置的 `typeof(expr)` 是类型表达式：它在编译期使用 `expr` 的静态
+  类型，不会求值 `expr`。`typeof` 类型表达式不能带 `[]` 后缀；函数签名中
+  的 `typeof` 类型表达式在函数声明处解析，因此包含类型表达式的函数不能在
+  声明之前调用（递归函数体内调用不受此限制）。
 - 数组字面量 `[e1, e2, ...]` 和重复初始化 `[value; count]` 见 2.5 节；
   空数组字面量 `[]` 必须有明确的目标类型。
 - 下标读写使用 `a[i]` / `a[i] = value;`；下标表达式可以出现在任何表达式
@@ -154,6 +161,7 @@ ExpressionList := Expression ("," Expression)*
 | `char` | Unicode 标量值（字符） |
 | `bool` | 布尔值 |
 | `string` | 不可变字符串 |
+| `type` | 一等类型值，表示一个静态类型；支持相等比较、`print` 和 `toString`，见 7.4 节 |
 | `T[]` | 可变长度数组，元素类型为 `T`；当前 `T` 是除 `void` 外的标量类型 |
 | `[T; N]` | 固定长度数组，长度为编译期常量 `N`；当前 `T` 是标量类型，`N` 是非负 32 位整数 |
 | `void` | 没有值；只能用于函数返回类型 |
@@ -167,6 +175,7 @@ ExpressionList := Expression ("," Expression)*
 
 唯一的隐式转换仍是 `int` 到 `real`；不存在 `i32` 到 `int`/`f64`/
 `real`、`f64` 到 `real`、数值到 `bool`、固定宽度数值之间的隐式转换。
+类型值 `type` 也不参与数值转换。
 显式转换使用类型转换语法 `i32(expr)`、`f64(expr)`、`char(expr)` 等；
 原来的 `toInt`/`toReal` 内置函数仍然保留。转换规则见 2.4 节。
 
@@ -197,6 +206,8 @@ ExpressionList := Expression ("," Expression)*
 - `char`：直接输出该 Unicode 字符本身，不加引号；
 - `bool`：`true` 或 `false`；
 - `string`：原样输出（`print` 不添加引号）；
+- `type`：输出该类型值所表示类型的规范名称，例如 `i32`、`i32[]`、
+  `[i32; 2]`、`void`；
 - `real`：绝对值在 `[1e-4, 1e15)` 范围内使用定点表示，否则使用
   `e` 科学计数法，指数带显式符号；整数实数补 `.0`；特殊值显示为
    `NaN`、`Infinity`、`-Infinity`。
@@ -250,7 +261,7 @@ ExpressionList := Expression ("," Expression)*
 - `[T; N]`：固定长度数组，`N` 是编译期非负整数常量。
 
 `T` 可以是除 `void` 外的任一标量类型：`int`、`real`、`bool`、`string`、
-`i8`..`i128`、`u8`..`u128`、`f32`、`f64`、`char`。当前暂不支持嵌套数组
+`i8`..`i128`、`u8`..`u128`、`f32`、`f64`、`char`、`type`。当前暂不支持嵌套数组
 （例如 `T[][]` 或 `[[T; N]; M]`）。
 
 - 数组是引用值。赋值、传参和返回复制的是数组引用，不会复制元素；通过
@@ -485,7 +496,7 @@ if (x > 0) {
 | `**` | 底数为数值类型，指数为任意整数类型 | 与底数相同 | 负指数对整数底数是运行时错误；`real`/固定宽度浮点支持负指数 |
 | 一元 `-` | `int`、`real`、有符号固定宽度整数、`f32`/`f64` | 与操作数相同 | 无符号整数不能使用 |
 | `!` | bool | bool | |
-| `==`、`!=` | 同类型，或 `int` 与 `real` 混合 | bool | 字符串使用序号（ordinal）相等；数值按数值相等；浮点 `NaN != NaN`；数组暂不支持 |
+| `==`、`!=` | 同类型，或 `int` 与 `real` 混合 | bool | 字符串使用序号（ordinal）相等；数值按数值相等；浮点 `NaN != NaN`；类型值按结构类型比较；数组暂不支持 |
 | `<`、`<=`、`>`、`>=` | 两个相同类型的数值或 `char`，或 `int` 与 `real` 混合 | bool | 至少一侧 `real` 时转换为 `real`；`char` 按码点比较 |
 | 逻辑与、逻辑或 | 两个 bool | bool | 短路求值，右侧只在需要时求值 |
 
@@ -515,34 +526,61 @@ if (x > 0) {
 - `int` 和 `real` 之间可以混合比较，编译时插入 `int -> real` 转换；
 - 固定宽度类型与 `int`/`real` 之间没有隐式转换；相等/大小比较要求两侧
   类型相同（`int`/`real` 混合除外）；
+- 类型值 `type` 支持 `==`/`!=`，按它们表示的结构类型比较；不支持大小比较；
 - 数组当前不支持 `==`/`!=`；需要比较数组内容时可以逐元素比较；
 - 相等比较两侧不能是 `int` 与 `bool` 等不兼容类型。
 
-### 7.4 类型查询 `typeof`
+### 7.4 类型查询与类型表达式 `typeof`
 
-`typeof(expr)` 返回 `expr` 的规范类型名字符串，结果类型是 `string`。
-查询使用表达式的静态类型，**不会求值** `expr`：
+`typeof` 有两种语法位置。
+
+**表达式位置：一等类型值。** `typeof(expr)` 是类型为 `type` 的表达式，
+结果是表示 `expr` 静态类型的类型值。查询使用表达式的静态类型，**不会
+求值** `expr`：
 
 - 表达式中的函数调用、除法等运行时行为不会发生；
 - 表达式的类型检查仍然执行，类型错误仍然是编译错误；
-- 操作数可以是 `void` 表达式，此时结果是 `"void"`。
+- 操作数可以是 `void` 表达式，结果表示 `void` 类型。
 
-类型名字符串与类型关键字一致，数组使用规范形式：
+类型值是一等值：可以赋值给变量、作为参数传递、作为返回值、放入数组，
+并支持 `==`/`!=`、`print` 和 `toString`。相等按表示的结构类型比较，
+`print`/`toString` 输出规范类型名称：
 
 ```ml
 var values: [i32; 2] = [1, 2];
+var t: type = typeof(values);
 
-print(typeof(1));          // i32
-print(typeof(1.5));        // f64
-print(typeof(1int));       // int
-print(typeof('A'));        // char
-print(typeof(values));     // [i32; 2]
-print(typeof(print(1)));   // void，内层 print(1) 不会执行
+print(t);                         // [i32; 2]
+print(t == typeof(values));       // true
+print(toString(typeof(1.5)));     // f64
+print(typeof(print(1)));          // void，内层 print(1) 不会执行
+print(typeof(typeof(1)));         // type
 ```
 
-空数组字面量没有可推断的元素类型，因此 `typeof([])` 是编译错误；请先
-将其放入有目标类型的上下文中。当前版本只返回类型名字符串；返回一等
-类型值和 `typeof` 作为类型表达式的语法尚未开放。
+类型名称与类型关键字一致，数组使用规范形式（`i32[]`、`[i32; 2]`）。
+空数组字面量没有可推断的元素类型，因此 `typeof([])` 是编译错误。
+
+**类型位置：类型表达式。** 在类型标注中，`typeof(expr)` 使用 `expr` 的
+静态类型作为类型，操作数同样不会求值：
+
+```ml
+var sample = 1;
+var inferred: typeof(sample) = 2;
+
+fn identity(value: typeof(sample)) -> typeof(sample) {
+    var local: typeof(value) = value;
+    return local;
+}
+```
+
+- 可用于变量类型（全局/局部）和函数参数/返回类型；
+- 操作数按当前词法作用域解析；不能引用尚未可见的变量；
+- 函数签名中的类型表达式在函数声明处解析，所以包含类型表达式的函数
+  不能在声明之前前向调用（函数体内的递归调用仍按通常规则处理，递归
+  函数必须显式声明返回类型）；
+- 类型表达式目前不能追加 `[]` 后缀；
+- 当前函数还不是一等值，因此 `typeof` 不能直接查询函数；函数类型将在
+  后续阶段开放。
 
 ## 8. 内置函数与数组内建函数
 
@@ -550,14 +588,14 @@ print(typeof(print(1)));   // void，内层 print(1) 不会执行
 
 | 源码名 | 参数类型 | 返回类型 | 说明 |
 | --- | --- | --- | --- |
-| `print` | `int` / `real` / 所有固定宽度数值类型 / `char` / `bool` / `string` | `void` | 输出一个值并换行 |
+| `print` | `int` / `real` / 所有固定宽度数值类型 / `char` / `bool` / `string` / `type` | `void` | 输出一个值并换行 |
 | `abs` | `int` / `real` | 与参数相同 | 绝对值 |
 | `sqrt` | `real` | `real` | 平方根；负参数为 NaN |
 | `floor` | `real` | `real` | 向下取整，结果仍是 real |
 | `ceil` | `real` | `real` | 向上取整，结果仍是 real |
 | `toInt` | `real` | `int` | 向零截断；NaN/无穷大或极端越界值报错 |
 | `toReal` | `int` | `real` | 按模块精度转换为 real |
-| `toString` | `int` / `real` / 所有固定宽度数值类型 / `char` / `bool` | `string` | 使用与 `print` 相同的格式化规则 |
+| `toString` | `int` / `real` / 所有固定宽度数值类型 / `char` / `bool` / `type` | `string` | 使用与 `print` 相同的格式化规则 |
 
 内置函数名是保留名称；它们不是一等值，不能赋值给变量。重载解析优先选择
 完全匹配，再考虑 `int -> real` 兼容匹配；如果产生多个候选则报重载不唯一。
@@ -611,6 +649,9 @@ print(typeof(print(1)));   // void，内层 print(1) 不会执行
   下标读取/写入、`pop`/`remove`/`insert`、重复数组字面量的负数量以及
   数组长度上限都会在运行时检查。固定长度数组的字面量长度、类型长度
   一致性和长度变化操作在编译期检查。
+- 类型值是一等值；`typeof(expr)` 生成表示静态类型的类型值，操作数不会
+  在运行时求值。类型标注中的 `typeof` 类型表达式只在编译期解析，不生成
+  操作数求值代码。
 - 执行资源限制：
   - 虚拟机默认最多执行 10,000,000 条指令、最多同时保留 100,000 个
     操作数栈值，并最多允许 4,096 个调用帧（含隐藏入口函数 `$script`）；
@@ -635,7 +676,8 @@ print(typeof(print(1)));   // void，内层 print(1) 不会执行
 目标索引中。格式化 `.mlasm` 时，常量名会规范化为 `c0..`，跳转目标标签
 会规范化为 `L0..`。
 
-当前实现提供一维可变长度数组 `T[]` 和固定长度数组 `[T; N]`；嵌套数组/
-二维数组、结构体、类、闭包、模块系统、导入语句、异常处理、泛型、用户
-定义运算符或交互式 REPL 尚未开放。它们不属于当前已定稿范围；单次
-`eval` 是 CLI 入口，不改变语言语法或引入会话状态。
+当前实现提供一维可变长度数组 `T[]`、固定长度数组 `[T; N]`、`type`
+类型值与 `typeof` 类型表达式；嵌套数组/二维数组、函数类型/一等函数、
+结构体、类、闭包、模块系统、导入语句、异常处理、泛型、用户定义运算符
+或交互式 REPL 尚未开放。它们不属于当前已定稿范围；单次 `eval` 是 CLI
+入口，不改变语言语法或引入会话状态。

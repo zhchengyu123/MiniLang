@@ -1661,7 +1661,7 @@ public sealed class CompilerTests
     }
 
     [Fact]
-    public void Compile_TypeOfReturnsStaticTypeNamesWithoutGeneratingOperandCode()
+    public void Compile_TypeOfProducesTypeValueConstantsWithoutGeneratingOperandCode()
     {
         const string source = """
             var dynamicValues: i32[] = [];
@@ -1682,28 +1682,33 @@ public sealed class CompilerTests
         BytecodeModule module = Compile(source);
         FunctionInfo entry = module.Functions[0];
 
-        string[] typeNames =
+        TypeRef[] representedTypes =
         [
-            "i32",
-            "f64",
-            "int",
-            "real",
-            "char",
-            "bool",
-            "string",
-            "i32[]",
-            "[i32; 2]",
-            "void"
+            TypeRef.I32,
+            TypeRef.F64,
+            TypeRef.Int,
+            TypeRef.Real,
+            TypeRef.Char,
+            TypeRef.Bool,
+            TypeRef.String,
+            TypeRef.DynamicArrayOf(TypeRef.I32),
+            TypeRef.FixedArrayOf(TypeRef.I32, 2),
+            TypeRef.Void
         ];
 
-        foreach (string typeName in typeNames)
+        foreach (TypeRef representedType in representedTypes)
         {
             Assert.Contains(
                 module.Constants,
-                value => value.IsString &&
-                         value.AsString() == typeName);
+                value => value.IsType &&
+                         value.AsType() == representedType);
         }
 
+        Assert.Contains(
+            entry.Instructions,
+            instruction =>
+                instruction.Code == OpCode.CallBuiltin &&
+                instruction.Operand1 == (int)BuiltinId.PrintType);
         Assert.DoesNotContain(
             entry.Instructions,
             instruction => instruction.Code == OpCode.Add);
@@ -1726,6 +1731,97 @@ public sealed class CompilerTests
             "var typeof = 1;",
             "print(typeof(1 + true));",
             "print(typeof(1) + 1);"
+        ];
+
+        foreach (string source in invalidSources)
+        {
+            Assert.Throws<CompileException>(() => Compile(source));
+        }
+    }
+
+    [Fact]
+    public void Compile_TypeValuesAreFirstClassValues()
+    {
+        const string source = """
+            fn describe(value: type) -> string {
+                return toString(value);
+            }
+            fn typeOfOne() -> type {
+                return typeof(1);
+            }
+            var t: type = typeof(1);
+            var types: type[] = [typeof(1), typeof(1.5)];
+            print(t == typeof(1));
+            print(types[0] != types[1]);
+            print(describe(typeof(types)));
+            print(typeOfOne() == typeof(1));
+            """;
+
+        BytecodeModule module = Compile(source);
+        FunctionInfo describe = module.Functions[1];
+        FunctionInfo typeOfOne = module.Functions[2];
+
+        Assert.Equal(TypeRef.Type, describe.ParameterTypes[0]);
+        Assert.Equal(TypeRef.String, describe.ReturnType);
+        Assert.Equal(TypeRef.Type, typeOfOne.ReturnType);
+        Assert.Equal(TypeRef.Type, module.Globals[0].Type);
+        Assert.Equal(
+            TypeRef.DynamicArrayOf(TypeRef.Type),
+            module.Globals[1].Type);
+    }
+
+    [Fact]
+    public void Compile_TypeExpressionsResolveStaticTypes()
+    {
+        const string source = """
+            fn sideEffect() -> i32 {
+                print("called");
+                return 1;
+            }
+            var sample = 1;
+            var inferred: typeof(sample) = 2;
+            var effect: typeof(sideEffect()) = 5;
+            var fixedValues: [i32; 2] = [1, 2];
+            var fixedCopy: typeof(fixedValues) = [3, 4];
+            fn identity(value: typeof(sample)) -> typeof(sample) {
+                var local: typeof(value) = value;
+                return local;
+            }
+            print(inferred);
+            print(effect);
+            print(fixedCopy[1]);
+            print(identity(6));
+            """;
+
+        BytecodeModule module = Compile(source);
+        FunctionInfo identity = module.Functions[2];
+
+        Assert.Equal(TypeRef.I32, module.Globals[1].Type);
+        Assert.Equal(TypeRef.I32, module.Globals[2].Type);
+        Assert.Equal(
+            TypeRef.FixedArrayOf(TypeRef.I32, 2),
+            module.Globals[3].Type);
+        Assert.Equal(
+            TypeRef.FixedArrayOf(TypeRef.I32, 2),
+            module.Globals[4].Type);
+        Assert.Equal(TypeRef.I32, identity.ParameterTypes[0]);
+        Assert.Equal(TypeRef.I32, identity.ReturnType);
+        Assert.Equal(TypeRef.I32, identity.LocalTypes[0]);
+    }
+
+    [Fact]
+    public void Compile_RejectsInvalidTypeExpressions()
+    {
+        string[] invalidSources =
+        [
+            "var x: typeof([]) = 1;",
+            "var x: typeof(print(1)) = 1;",
+            "var x: typeof(x) = 1;",
+            "var x: typeof(missing) = 1;",
+            "fn f(x: typeof(print(1))) { }",
+            "fn f(x: typeof(x)) -> i32 { return x; }",
+            "print(f(1)); var g = 1; " +
+            "fn f(x: typeof(g)) -> i32 { return x; }"
         ];
 
         foreach (string source in invalidSources)

@@ -247,6 +247,7 @@ internal sealed class CodeGenerator
             TypeKind.F32 => Value.FromF32(0.0f),
             TypeKind.F64 => Value.FromF64(0.0),
             TypeKind.Char => Value.FromChar(0),
+            TypeKind.Type => Value.FromType(TypeRef.Void),
             _ => throw new InvalidOperationException(
                 "非 void 函数返回类型无效。")
         };
@@ -803,8 +804,7 @@ internal sealed class CodeGenerator
     private void GenerateTypeOfExpression(TypeOfExpression expression)
     {
         EmitPushConstant(
-            Value.FromString(
-                TypeRefInfo.ToKeyword(expression.Operand.Type)),
+            Value.FromType(expression.Operand.Type),
             expression.Location);
     }
 

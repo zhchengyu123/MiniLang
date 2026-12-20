@@ -828,6 +828,7 @@ public sealed class VirtualMachine
                 left.AsString(),
                 right.AsString(),
                 StringComparison.Ordinal),
+            TypeKind.Type => left.AsType() == right.AsType(),
             _ => throw RuntimeError(
                 "相等比较不支持类型 " + TypeName(left.Type) + "。")
         };

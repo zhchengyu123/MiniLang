@@ -200,6 +200,11 @@ public static class BytecodeSerializer
                     value.AsFloating()));
                 return;
 
+            case TypeKind.Type:
+                writer.Write((byte)tag);
+                WriteType(writer, value.AsType());
+                return;
+
             default:
                 throw new BytecodeFormatException("模块包含非值的常量类型。");
         }
@@ -479,6 +484,9 @@ public static class BytecodeSerializer
                     return Value.FromF64(
                         BitConverter.Int64BitsToDouble(
                             reader.ReadI64()));
+
+                case TypeKind.Type:
+                    return Value.FromType(ReadType(ref reader));
 
                 default:
                     throw new BytecodeFormatException(

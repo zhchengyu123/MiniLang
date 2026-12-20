@@ -378,6 +378,8 @@ public static class MiniLangDisassembler
             TypeKind.F32 or TypeKind.F64 => value.ToString(),
             TypeKind.Char => value.AsChar().ToString(
                 CultureInfo.InvariantCulture),
+            TypeKind.Type => TypeRefInfo.ToKeyword(
+                value.AsType()),
             _ => throw new InvalidOperationException(
                 "常量值类型无效。")
         };

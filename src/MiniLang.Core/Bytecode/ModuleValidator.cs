@@ -76,6 +76,13 @@ public static class ModuleValidator
                     }
                 }
             }
+
+            if (value.Type == TypeRef.Type &&
+                !TypeRefInfo.IsValid(value.AsType()))
+            {
+                throw Fail(
+                    "常量 " + index + " 包含无效的类型值。");
+            }
         }
     }
 

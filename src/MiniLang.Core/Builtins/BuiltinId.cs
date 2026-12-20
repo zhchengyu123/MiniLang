@@ -56,5 +56,9 @@ public enum BuiltinId
     ToStringU128 = 36,
     ToStringF32 = 37,
     ToStringF64 = 38,
-    ToStringChar = 39
+    ToStringChar = 39,
+
+    // 一等类型值
+    PrintType = 40,
+    ToStringType = 41
 }

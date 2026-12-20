@@ -37,8 +37,9 @@ minilang 命令行工具。
 - **默认数值字面量**：不带后缀的整数是 `i32`，浮点数是 `f64`；需要
   `int`、`real` 或其他宽度时使用对应后缀（如 `42int`、`1.5real`）。
   内置数学函数仍只提供 `int`/`real` 重载，调用时请选择对应类型。
-- **类型查询**：`typeof(expr)` 返回表达式的静态类型名称字符串，例如
-  `i32`、`f64`、`i32[]`、`[i32; 2]`；查询不会求值操作数。
+- **类型值与类型表达式**：`typeof(expr)` 返回静态类型的 `type` 类型值，
+  可比较、打印和传递；也支持在类型标注中写 `typeof(expr)`；查询不会
+  求值操作数。
 - **MiniLang.Vm**：执行字节码，支持显式调用帧、运行时类型/栈检查、
   全局/局部初始化检查、逐指令跟踪，以及最大执行步数、调用帧数和
   操作数栈大小限制；运行时错误会附带调用栈。
@@ -70,6 +71,7 @@ dotnet run --project src/MiniLang.Cli -- run examples/fib.ml
 dotnet run --project src/MiniLang.Cli -- run examples/fixed_types.ml
 dotnet run --project src/MiniLang.Cli -- run examples/arrays.ml
 dotnet run --project src/MiniLang.Cli -- run examples/fixed_arrays.ml
+dotnet run --project src/MiniLang.Cli -- run examples/type_values.ml
 dotnet run --project src/MiniLang.Cli -- compile examples/numbers.ml -o numbers.mlbc
 dotnet run --project src/MiniLang.Cli -- exec numbers.mlbc
 dotnet run --project src/MiniLang.Cli -- disasm numbers.mlbc
@@ -168,6 +170,7 @@ minilang help
 - `Compiler → .mlbc → Disassembler → Assembler → VM` 往返；
 - 往返前后的模块字节、程序输出和运行时错误位置一致；
 - 默认数值字面量、可变长度数组和固定长度数组的编译期/运行时约束；
+- 一等类型值、`typeof` 类型表达式及其字节码/汇编往返；
 - `.mlasm` 的规范文本往返、BOM、注释、调试位置和错误定位。
 
 ## 当前状态
@@ -184,9 +187,9 @@ minilang help
   和 `char`。
 - [x] 后续扩展：结构类型表示与可变长度数组 `T[]`（第一版数组函数）。
 - [x] 后续扩展：默认数值字面量 `i32`/`f64` 与固定长度数组 `[T; N]`。
-- [x] 后续扩展：`typeof(expr)` 类型名称查询（第一阶段）。
+- [x] 后续扩展：`typeof(expr)` 类型值与类型表达式。
 
 当前已定稿范围包含一维可变长度数组和固定长度数组；嵌套数组/二维数组、
 结构体、类、闭包、模块/导入系统、异常处理、泛型、用户定义运算符、
-一等函数和第二阶段的类型查询尚未加入。`eval` 目前是一次性命令行入口，
+一等函数和用户函数重载尚未加入。`eval` 目前是一次性命令行入口，
 不保留会话状态。
