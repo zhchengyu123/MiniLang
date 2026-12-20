@@ -20,6 +20,7 @@ public readonly struct Value : IEquatable<Value>
     private readonly string? _stringValue;
     private readonly ArrayValue? _arrayValue;
     private readonly TypeRef? _typeValue;
+    private readonly FunctionValue? _functionValue;
 
     private Value(
         TypeRef type,
@@ -29,7 +30,8 @@ public readonly struct Value : IEquatable<Value>
         bool boolValue,
         string? stringValue,
         ArrayValue? arrayValue = null,
-        TypeRef? typeValue = null)
+        TypeRef? typeValue = null,
+        FunctionValue? functionValue = null)
     {
         _type = type;
         _intValue = intValue;
@@ -39,6 +41,7 @@ public readonly struct Value : IEquatable<Value>
         _stringValue = stringValue;
         _arrayValue = arrayValue;
         _typeValue = typeValue;
+        _functionValue = functionValue;
     }
 
     /// <summary>值的类型；未初始化的 Value 默认视为 int 零。</summary>
@@ -64,6 +67,9 @@ public readonly struct Value : IEquatable<Value>
 
     /// <summary>是否为一等类型值。</summary>
     public bool IsType => Type.Kind == TypeKind.Type;
+
+    /// <summary>是否为一等函数值。</summary>
+    public bool IsFunction => Type.IsFunction;
 
     /// <summary>创建 int 值。</summary>
     public static Value FromInt(BigInteger value)
@@ -235,6 +241,20 @@ public readonly struct Value : IEquatable<Value>
             typeValue: value);
     }
 
+    /// <summary>创建一等函数值。</summary>
+    public static Value FromFunction(FunctionValue value)
+    {
+        ArgumentNullException.ThrowIfNull(value);
+        return new Value(
+            value.Type,
+            BigInteger.Zero,
+            null,
+            0.0,
+            false,
+            null,
+            functionValue: value);
+    }
+
     /// <summary>按 int 读取值；类型不匹配时抛出 InvalidOperationException。</summary>
     public BigInteger AsInt()
     {
@@ -320,6 +340,18 @@ public readonly struct Value : IEquatable<Value>
         return _typeValue;
     }
 
+    /// <summary>读取一等函数值的函数引用。</summary>
+    public FunctionValue AsFunction()
+    {
+        if (!IsFunction || _functionValue is null)
+        {
+            throw new InvalidOperationException(
+                "Value 的类型是 " + Type + "，不是函数值。");
+        }
+
+        return _functionValue;
+    }
+
     /// <summary>
     /// 结构相等：
     /// - 类型必须结构相同；
@@ -363,6 +395,9 @@ public readonly struct Value : IEquatable<Value>
                 BitConverter.DoubleToInt64Bits(
                     other._floatingValue),
             TypeKind.Type => Equals(_typeValue, other._typeValue),
+            TypeKind.Function => Equals(
+                _functionValue,
+                other._functionValue),
             _ => false
         };
     }
@@ -405,6 +440,11 @@ public readonly struct Value : IEquatable<Value>
                 Type,
                 BitConverter.DoubleToInt64Bits(_floatingValue)),
             TypeKind.Type => HashCode.Combine(Type, _typeValue),
+            TypeKind.Function => HashCode.Combine(
+                Type,
+                _functionValue is null
+                    ? 0
+                    : _functionValue.GetHashCode()),
             _ => HashCode.Combine(Type)
         };
     }
@@ -434,6 +474,8 @@ public readonly struct Value : IEquatable<Value>
             TypeKind.F32 => FormatSingle((float)_floatingValue),
             TypeKind.F64 => FormatDouble(_floatingValue),
             TypeKind.Type => TypeRefInfo.ToKeyword(_typeValue!),
+            TypeKind.Function =>
+                _functionValue?.ToString() ?? "<function>",
             _ => string.Empty
         };
     }

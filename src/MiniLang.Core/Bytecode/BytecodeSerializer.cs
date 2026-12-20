@@ -24,6 +24,8 @@ public static class BytecodeSerializer
 
     private const byte FixedArrayTypeTag = 19;
 
+    private const byte FunctionTypeTag = 21;
+
     private const int MaxTypeNestingDepth = 64;
 
     /// <summary>把模块序列化为 .mlbc 字节数组。</summary>
@@ -220,6 +222,32 @@ public static class BytecodeSerializer
         if (!TypeRefInfo.IsValid(type))
         {
             throw new BytecodeFormatException("模块包含无效的类型。");
+        }
+
+        if (type.Kind == TypeKind.Function)
+        {
+            if (depth >= MaxTypeNestingDepth)
+            {
+                throw new BytecodeFormatException(
+                    "类型嵌套层数超出限制。");
+            }
+
+            FunctionTypeInfo functionType =
+                type.FunctionType ??
+                throw new BytecodeFormatException(
+                    "函数类型缺少函数签名。");
+
+            writer.Write(FunctionTypeTag);
+            WriteU32(writer, functionType.ParameterTypes.Count);
+
+            foreach (TypeRef parameterType in
+                     functionType.ParameterTypes)
+            {
+                WriteType(writer, parameterType, depth + 1);
+            }
+
+            WriteType(writer, functionType.ReturnType, depth + 1);
+            return;
         }
 
         if (!type.IsArray)
@@ -535,6 +563,47 @@ public static class BytecodeSerializer
             {
                 throw new BytecodeFormatException(
                     "无效的数组类型：" + exception.Message,
+                    tagPosition);
+            }
+        }
+
+        if (tag == FunctionTypeTag)
+        {
+            if (depth >= MaxTypeNestingDepth)
+            {
+                throw new BytecodeFormatException(
+                    "类型嵌套层数超出限制。",
+                    tagPosition);
+            }
+
+            int parameterCount = reader.ReadCount(
+                "函数类型参数",
+                1);
+            var parameterTypes = new TypeRef[parameterCount];
+
+            for (int index = 0;
+                 index < parameterCount;
+                 index++)
+            {
+                parameterTypes[index] = ReadType(
+                    ref reader,
+                    depth + 1);
+            }
+
+            TypeRef returnType = ReadType(
+                ref reader,
+                depth + 1);
+
+            try
+            {
+                return TypeRef.FunctionTypeOf(
+                    parameterTypes,
+                    returnType);
+            }
+            catch (ArgumentException exception)
+            {
+                throw new BytecodeFormatException(
+                    "无效的函数类型：" + exception.Message,
                     tagPosition);
             }
         }

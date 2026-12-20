@@ -66,6 +66,7 @@ internal sealed class FunctionSymbol
 {
     public FunctionSymbol(
         string name,
+        string moduleName,
         int functionId,
         SourceLocation location,
         TypeRef returnType,
@@ -77,8 +78,10 @@ internal sealed class FunctionSymbol
     {
         ArgumentNullException.ThrowIfNull(parameterTypes);
         ArgumentNullException.ThrowIfNull(parameterNames);
+        ArgumentNullException.ThrowIfNull(moduleName);
 
         Name = name;
+        ModuleName = moduleName;
         FunctionId = functionId;
         Location = location;
         ReturnType = returnType;
@@ -96,6 +99,9 @@ internal sealed class FunctionSymbol
     }
 
     public string Name { get; }
+
+    /// <summary>模块函数表中的唯一名称；重载函数使用带序号的名字。</summary>
+    public string ModuleName { get; }
 
     public int FunctionId { get; }
 

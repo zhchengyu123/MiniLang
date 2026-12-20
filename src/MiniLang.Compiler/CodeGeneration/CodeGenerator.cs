@@ -248,6 +248,8 @@ internal sealed class CodeGenerator
             TypeKind.F64 => Value.FromF64(0.0),
             TypeKind.Char => Value.FromChar(0),
             TypeKind.Type => Value.FromType(TypeRef.Void),
+            TypeKind.Function => Value.FromFunction(
+                FunctionValue.Null(type)),
             _ => throw new InvalidOperationException(
                 "非 void 函数返回类型无效。")
         };
@@ -280,7 +282,7 @@ internal sealed class CodeGenerator
         }
 
         return new FunctionInfo(
-            symbol.Name,
+            symbol.ModuleName,
             symbol.ReturnType,
             parameterTypes,
             parameterNames,
@@ -603,6 +605,10 @@ internal sealed class CodeGenerator
                 GenerateTypeOfExpression(typeOf);
                 break;
 
+            case FunctionLiteralExpression functionLiteral:
+                GenerateFunctionLiteralExpression(functionLiteral);
+                break;
+
             case CallExpression call:
                 GenerateCallExpression(call);
                 break;
@@ -658,31 +664,64 @@ internal sealed class CodeGenerator
     private void GenerateIdentifierExpression(
         IdentifierExpression expression)
     {
-        VariableSymbol symbol =
-            expression.Symbol ??
-            throw new InvalidOperationException(
-                "标识符没有绑定变量符号。");
-
-        switch (symbol)
+        if (expression.Symbol is VariableSymbol symbol)
         {
-            case LocalVariableSymbol local:
-                _currentFunction!.Emit(
-                    OpCode.LoadLocal,
-                    expression.Location,
-                    local.Slot);
-                break;
+            switch (symbol)
+            {
+                case LocalVariableSymbol local:
+                    _currentFunction!.Emit(
+                        OpCode.LoadLocal,
+                        expression.Location,
+                        local.Slot);
+                    break;
 
-            case GlobalVariableSymbol global:
-                _currentFunction!.Emit(
-                    OpCode.LoadGlobal,
-                    expression.Location,
-                    global.Slot);
-                break;
+                case GlobalVariableSymbol global:
+                    _currentFunction!.Emit(
+                        OpCode.LoadGlobal,
+                        expression.Location,
+                        global.Slot);
+                    break;
 
-            default:
-                throw new InvalidOperationException(
-                    "未知的变量符号类型。");
+                default:
+                    throw new InvalidOperationException(
+                        "未知的变量符号类型。");
+            }
+
+            return;
         }
+
+        if (expression.UserFunction is FunctionSymbol function)
+        {
+            _currentFunction!.Emit(
+                OpCode.FunctionRef,
+                expression.Location,
+                function.FunctionId);
+            return;
+        }
+
+        if (expression.Builtin is BuiltinDescriptor builtin)
+        {
+            _currentFunction!.Emit(
+                OpCode.BuiltinRef,
+                expression.Location,
+                (int)builtin.Id);
+            return;
+        }
+
+        throw new InvalidOperationException(
+            "标识符没有绑定变量或函数符号。");
+    }
+
+    private void GenerateFunctionLiteralExpression(
+        FunctionLiteralExpression expression)
+    {
+        FunctionSymbol symbol = expression.Symbol ??
+            throw new InvalidOperationException(
+                "匿名函数缺少函数符号。");
+        _currentFunction!.Emit(
+            OpCode.FunctionRef,
+            expression.Location,
+            symbol.FunctionId);
     }
 
     private void GenerateUnaryExpression(UnaryExpression expression)
@@ -844,6 +883,53 @@ internal sealed class CodeGenerator
             _currentFunction!.Emit(
                 GetArrayIntrinsicOpCode(intrinsic),
                 expression.Location);
+            return;
+        }
+
+        if (expression.IndirectVariable is VariableSymbol variable)
+        {
+            FunctionTypeInfo functionType =
+                variable.Type.FunctionType ??
+                throw new InvalidOperationException(
+                    "间接调用目标不是函数类型。");
+
+            switch (variable)
+            {
+                case LocalVariableSymbol local:
+                    _currentFunction!.Emit(
+                        OpCode.LoadLocal,
+                        expression.Location,
+                        local.Slot);
+                    break;
+
+                case GlobalVariableSymbol global:
+                    _currentFunction!.Emit(
+                        OpCode.LoadGlobal,
+                        expression.Location,
+                        global.Slot);
+                    break;
+
+                default:
+                    throw new InvalidOperationException(
+                        "未知的变量符号类型。");
+            }
+
+            for (int index = 0;
+                 index < expression.Arguments.Count;
+                 index++)
+            {
+                Expression argument = expression.Arguments[index];
+                GenerateExpression(argument);
+                EmitConversion(
+                    argument.Type,
+                    functionType.ParameterTypes[index],
+                    argument.Location);
+            }
+
+            _currentFunction!.Emit(
+                OpCode.CallIndirect,
+                expression.Location,
+                expression.Arguments.Count);
             return;
         }
 

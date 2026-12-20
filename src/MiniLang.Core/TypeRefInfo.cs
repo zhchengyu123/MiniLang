@@ -15,6 +15,27 @@ public static class TypeRefInfo
     {
         ArgumentNullException.ThrowIfNull(type);
 
+        if (type.Kind == TypeKind.Function)
+        {
+            if (type.FunctionType is null ||
+                type.ElementType is not null ||
+                type.FixedLength is not null)
+            {
+                return false;
+            }
+
+            foreach (TypeRef parameterType in
+                     type.FunctionType.ParameterTypes)
+            {
+                if (!IsValueType(parameterType))
+                {
+                    return false;
+                }
+            }
+
+            return IsValid(type.FunctionType.ReturnType);
+        }
+
         if (type.Kind == TypeKind.Array)
         {
             if (type.ElementType is null)
@@ -44,6 +65,12 @@ public static class TypeRefInfo
     public static bool IsArray(TypeRef type)
     {
         return type.Kind == TypeKind.Array;
+    }
+
+    /// <summary>判断是否为函数类型。</summary>
+    public static bool IsFunction(TypeRef type)
+    {
+        return type.Kind == TypeKind.Function;
     }
 
     /// <summary>取得数组元素类型；不是数组时抛出异常。</summary>
@@ -137,7 +164,8 @@ public static class TypeRefInfo
     /// </summary>
     public static bool CanExplicitConvert(TypeRef from, TypeRef to)
     {
-        if (from.IsArray || to.IsArray)
+        if (from.IsArray || to.IsArray ||
+            from.IsFunction || to.IsFunction)
         {
             return false;
         }
@@ -231,6 +259,23 @@ public static class TypeRefInfo
             }
 
             return element + "[]";
+        }
+
+        if (type.Kind == TypeKind.Function)
+        {
+            if (type.FunctionType is not FunctionTypeInfo functionType)
+            {
+                throw new ArgumentException(
+                    "函数类型缺少函数签名。",
+                    nameof(type));
+            }
+
+            return "fn(" +
+                string.Join(
+                    ", ",
+                    functionType.ParameterTypes.Select(ToKeyword)) +
+                ") -> " +
+                ToKeyword(functionType.ReturnType);
         }
 
         return type.Kind switch
@@ -353,10 +398,10 @@ public static class TypeRefInfo
     {
         ArgumentNullException.ThrowIfNull(type);
 
-        if (type.IsArray)
+        if (type.IsArray || type.IsFunction)
         {
             throw new ArgumentException(
-                "数组类型没有标量编码。",
+                "数组和函数类型没有标量编码。",
                 nameof(type));
         }
 

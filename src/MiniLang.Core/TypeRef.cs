@@ -3,7 +3,8 @@ namespace MiniLang.Core;
 /// <summary>
 /// 类型种类。标量值类型的数值与 .mlbc 中的类型编码保持一致：
 /// 0 = int，1 = real，2 = bool，3 = string，4 = void，5..17 = 固定宽度类型和 char，
-/// 18 = 数组；19 保留给固定长度数组编码；20 = 一等类型值类型。
+/// 18 = 数组；19 保留给固定长度数组编码；20 = 一等类型值类型；
+/// 21 = 函数类型。
 /// </summary>
 public enum TypeKind
 {
@@ -30,7 +31,83 @@ public enum TypeKind
     Array = 18,
 
     /// <summary>一等类型值的类型；具体表示的类型由 Value 的类型负载描述。</summary>
-    Type = 20
+    Type = 20,
+
+    /// <summary>函数类型；参数类型和返回类型由 FunctionType 描述。</summary>
+    Function = 21
+}
+
+/// <summary>
+/// 函数类型的参数和返回类型。参数必须是值类型，返回类型可以是 void。
+/// </summary>
+public sealed class FunctionTypeInfo : IEquatable<FunctionTypeInfo>
+{
+    public FunctionTypeInfo(
+        IReadOnlyList<TypeRef> parameterTypes,
+        TypeRef returnType)
+    {
+        ArgumentNullException.ThrowIfNull(parameterTypes);
+        ArgumentNullException.ThrowIfNull(returnType);
+
+        foreach (TypeRef parameterType in parameterTypes)
+        {
+            if (!TypeRefInfo.IsValueType(parameterType))
+            {
+                throw new ArgumentException(
+                    "函数参数类型必须是值类型。",
+                    nameof(parameterTypes));
+            }
+        }
+
+        if (!TypeRefInfo.IsValid(returnType))
+        {
+            throw new ArgumentException(
+                "函数返回类型无效。",
+                nameof(returnType));
+        }
+
+        ParameterTypes = Array.AsReadOnly(parameterTypes.ToArray());
+        ReturnType = returnType;
+    }
+
+    public IReadOnlyList<TypeRef> ParameterTypes { get; }
+
+    public TypeRef ReturnType { get; }
+
+    public bool Equals(FunctionTypeInfo? other)
+    {
+        return other is not null &&
+               ReturnType == other.ReturnType &&
+               ParameterTypes.SequenceEqual(other.ParameterTypes);
+    }
+
+    public override bool Equals(object? obj)
+    {
+        return obj is FunctionTypeInfo other && Equals(other);
+    }
+
+    public override int GetHashCode()
+    {
+        var hash = new HashCode();
+        hash.Add(ReturnType);
+
+        foreach (TypeRef parameterType in ParameterTypes)
+        {
+            hash.Add(parameterType);
+        }
+
+        return hash.ToHashCode();
+    }
+
+    public override string ToString()
+    {
+        return "fn(" +
+            string.Join(
+                ", ",
+                ParameterTypes.Select(TypeRefInfo.ToKeyword)) +
+            ") -> " +
+            TypeRefInfo.ToKeyword(ReturnType);
+    }
 }
 
 /// <summary>
@@ -44,11 +121,13 @@ public sealed record TypeRef
     private TypeRef(
         TypeKind kind,
         TypeRef? elementType = null,
-        int? fixedLength = null)
+        int? fixedLength = null,
+        FunctionTypeInfo? functionType = null)
     {
         Kind = kind;
         ElementType = elementType;
         FixedLength = fixedLength;
+        FunctionType = functionType;
     }
 
     public TypeKind Kind { get; }
@@ -58,6 +137,9 @@ public sealed record TypeRef
 
     /// <summary>固定长度数组的长度；可变长度数组和标量类型为 null。</summary>
     public int? FixedLength { get; }
+
+    /// <summary>函数类型的参数和返回类型；非函数类型为 null。</summary>
+    public FunctionTypeInfo? FunctionType { get; }
 
     /// <summary>是否为数组类型。</summary>
     public bool IsArray => Kind == TypeKind.Array;
@@ -69,6 +151,9 @@ public sealed record TypeRef
     /// <summary>是否为固定长度数组。</summary>
     public bool IsFixedArray =>
         Kind == TypeKind.Array && FixedLength is not null;
+
+    /// <summary>是否为函数类型。</summary>
+    public bool IsFunction => Kind == TypeKind.Function;
 
     public static TypeRef Int { get; } = new(TypeKind.Int);
 
@@ -108,6 +193,21 @@ public sealed record TypeRef
 
     /// <summary>一等类型值（typeof 的结果）的类型。</summary>
     public static TypeRef Type { get; } = new(TypeKind.Type);
+
+    /// <summary>创建函数类型；参数必须是值类型，返回类型可以是 void。</summary>
+    public static TypeRef FunctionTypeOf(
+        IReadOnlyList<TypeRef> parameterTypes,
+        TypeRef returnType)
+    {
+        ArgumentNullException.ThrowIfNull(parameterTypes);
+        ArgumentNullException.ThrowIfNull(returnType);
+
+        return new TypeRef(
+            TypeKind.Function,
+            functionType: new FunctionTypeInfo(
+                parameterTypes,
+                returnType));
+    }
 
     /// <summary>创建可变长度数组类型。</summary>
     public static TypeRef DynamicArrayOf(TypeRef elementType)

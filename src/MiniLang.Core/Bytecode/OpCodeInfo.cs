@@ -58,7 +58,10 @@ public static class OpCodeInfo
         new(OpCode.ArrayContains, "array_contains", 0),
         new(OpCode.ArrayIndexOf, "array_index_of", 0),
         new(OpCode.ArrayNewFixed, "array_new_fixed", 2),
-        new(OpCode.ArrayRepeatFixed, "array_repeat_fixed", 2)
+        new(OpCode.ArrayRepeatFixed, "array_repeat_fixed", 2),
+        new(OpCode.FunctionRef, "function_ref", 1),
+        new(OpCode.BuiltinRef, "builtin_ref", 1),
+        new(OpCode.CallIndirect, "call_indirect", 1)
     ];
 
     private static readonly IReadOnlyList<OpCodeDefinition> DefinitionList =

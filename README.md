@@ -40,17 +40,23 @@ minilang 命令行工具。
 - **类型值与类型表达式**：`typeof(expr)` 返回静态类型的 `type` 类型值，
   可比较、打印和传递；也支持在类型标注中写 `typeof(expr)`；查询不会
   求值操作数。
+- **函数类型与一等函数**：支持 `fn(i32, i32) -> i32` 函数类型、命名函数值、
+  匿名函数表达式、自动函数类型推导、内置函数值和非捕获函数值；闭包留到
+  后续阶段。
+- **函数重载**：用户函数可以按参数类型重载，调用时按实参类型解析；通过
+  函数类型标注可以消歧重载函数值。
 - **MiniLang.Vm**：执行字节码，支持显式调用帧、运行时类型/栈检查、
   全局/局部初始化检查、逐指令跟踪，以及最大执行步数、调用帧数和
-  操作数栈大小限制；运行时错误会附带调用栈。
+  操作数栈大小限制；支持函数值间接调用；运行时错误会附带调用栈。
 - **数组**：支持一维可变长度数组 `T[]` 和固定长度数组 `[T; N]`、字面量、
   下标读写、引用语义、运行时边界检查，以及 `len`/`push`/`pop`/`insert`/
   `remove`/`clear`/`isEmpty`/`contains`/`indexOf`；固定长度数组的长度属于
   类型并受编译期约束；单个数组长度受 VM 限制。
-- **MiniLang.Core**：共享类型、值、字节码模块、常量池、模块校验、
-  `.mlbc` 序列化和内置函数目录。
+- **MiniLang.Core**：共享类型（含函数类型）、值（含类型值和函数值）、
+  字节码模块、常量池、模块校验、`.mlbc` 序列化和内置函数目录。
 - **MiniLang.Assembler / Disassembler**：`.mlasm` 两遍汇编和规范文本
-  反汇编；支持标签、调试位置、符号解析以及 `.mlbc` 往返。
+  反汇编；支持标签、调试位置、符号解析、函数类型/函数值指令以及
+  `.mlbc` 往返。
 - **MiniLang.Cli**：`run`、`check`、`compile`、`exec`、`eval`、`asm`、
   `disasm`、`help`。
 
@@ -72,6 +78,7 @@ dotnet run --project src/MiniLang.Cli -- run examples/fixed_types.ml
 dotnet run --project src/MiniLang.Cli -- run examples/arrays.ml
 dotnet run --project src/MiniLang.Cli -- run examples/fixed_arrays.ml
 dotnet run --project src/MiniLang.Cli -- run examples/type_values.ml
+dotnet run --project src/MiniLang.Cli -- run examples/functions.ml
 dotnet run --project src/MiniLang.Cli -- compile examples/numbers.ml -o numbers.mlbc
 dotnet run --project src/MiniLang.Cli -- exec numbers.mlbc
 dotnet run --project src/MiniLang.Cli -- disasm numbers.mlbc
@@ -171,6 +178,7 @@ minilang help
 - 往返前后的模块字节、程序输出和运行时错误位置一致；
 - 默认数值字面量、可变长度数组和固定长度数组的编译期/运行时约束；
 - 一等类型值、`typeof` 类型表达式及其字节码/汇编往返；
+- 函数类型、匿名函数、函数值间接调用和用户函数重载；
 - `.mlasm` 的规范文本往返、BOM、注释、调试位置和错误定位。
 
 ## 当前状态
@@ -188,8 +196,8 @@ minilang help
 - [x] 后续扩展：结构类型表示与可变长度数组 `T[]`（第一版数组函数）。
 - [x] 后续扩展：默认数值字面量 `i32`/`f64` 与固定长度数组 `[T; N]`。
 - [x] 后续扩展：`typeof(expr)` 类型值与类型表达式。
+- [x] 后续扩展：函数类型、非捕获一等函数与用户函数重载。
 
 当前已定稿范围包含一维可变长度数组和固定长度数组；嵌套数组/二维数组、
-结构体、类、闭包、模块/导入系统、异常处理、泛型、用户定义运算符、
-一等函数和用户函数重载尚未加入。`eval` 目前是一次性命令行入口，
-不保留会话状态。
+函数类型数组、闭包、结构体、类、模块/导入系统、异常处理、泛型、用户
+定义运算符尚未加入。`eval` 目前是一次性命令行入口，不保留会话状态。

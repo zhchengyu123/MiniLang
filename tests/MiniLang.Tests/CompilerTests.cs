@@ -1829,4 +1829,167 @@ public sealed class CompilerTests
             Assert.Throws<CompileException>(() => Compile(source));
         }
     }
+
+    [Fact]
+    public void Compile_SupportsFirstClassFunctionValues()
+    {
+        const string source = """
+            fn add(a: i32, b: i32) -> i32 {
+                return a + b;
+            }
+            fn apply(
+                operation: fn(i32, i32) -> i32,
+                x: i32,
+                y: i32) -> i32 {
+                return operation(x, y);
+            }
+            var named: fn(i32, i32) -> i32 = add;
+            var inferred = add;
+            var anonymous = fn (a: i32, b: i32) -> i32 {
+                return a * b;
+            };
+            var double = fn (x: i32) {
+                return x + x;
+            };
+            var printer: fn(i32) -> void = print;
+            var root = sqrt;
+            print(named(2, 3));
+            print(inferred(4, 5));
+            print(anonymous(6, 7));
+            print(double(8));
+            printer(9);
+            print(apply(anonymous, 10, 11));
+            print(root(4.0real));
+            """;
+
+        BytecodeModule module = Compile(source);
+        TypeRef intBinary = TypeRef.FunctionTypeOf(
+            new[] { TypeRef.I32, TypeRef.I32 },
+            TypeRef.I32);
+        TypeRef intUnary = TypeRef.FunctionTypeOf(
+            new[] { TypeRef.I32 },
+            TypeRef.I32);
+
+        Assert.Equal(
+            new[]
+            {
+                "$script",
+                "add",
+                "apply",
+                "$fn3",
+                "$fn4"
+            },
+            module.Functions.Select(function => function.Name).ToArray());
+        Assert.Equal(intBinary, module.Globals[0].Type);
+        Assert.Equal(intBinary, module.Globals[1].Type);
+        Assert.Equal(intBinary, module.Globals[2].Type);
+        Assert.Equal(intUnary, module.Globals[3].Type);
+        Assert.Equal(
+            TypeRef.FunctionTypeOf(
+                new[] { TypeRef.I32 },
+                TypeRef.Void),
+            module.Globals[4].Type);
+        Assert.Equal(
+            TypeRef.FunctionTypeOf(
+                new[] { TypeRef.Real },
+                TypeRef.Real),
+            module.Globals[5].Type);
+        Assert.Equal(
+            intBinary,
+            module.Functions[2].ParameterTypes[0]);
+        Assert.Contains(
+            module.Functions[0].Instructions,
+            instruction => instruction.Code == OpCode.FunctionRef);
+        Assert.Contains(
+            module.Functions[0].Instructions,
+            instruction => instruction.Code == OpCode.BuiltinRef);
+        Assert.Contains(
+            module.Functions[2].Instructions,
+            instruction => instruction.Code == OpCode.CallIndirect);
+    }
+
+    [Fact]
+    public void Compile_SupportsUserFunctionOverloads()
+    {
+        const string source = """
+            fn add(a: i32, b: i32) -> i32 {
+                return a + b;
+            }
+            fn add(a: i64, b: i64) -> i64 {
+                return a + b;
+            }
+            fn add(a: i32, b: i32, c: i32) -> i32 {
+                return a + b + c;
+            }
+            fn choose(value: int) -> i32 {
+                return 1;
+            }
+            fn choose(value: real) -> real {
+                return 2.0real;
+            }
+            var operation: fn(i32, i32, i32) -> i32 = add;
+            print(add(1, 2));
+            print(add(3i64, 4i64));
+            print(add(5, 6, 7));
+            print(choose(1int));
+            print(choose(2.0real));
+            print(operation(1, 2, 3));
+            """;
+
+        BytecodeModule module = Compile(source);
+
+        Assert.Equal(
+            new[]
+            {
+                "$script",
+                "add$1",
+                "add$2",
+                "add$3",
+                "choose$1",
+                "choose$2"
+            },
+            module.Functions.Select(function => function.Name).ToArray());
+        Assert.Equal(
+            TypeRef.FunctionTypeOf(
+                new[]
+                {
+                    TypeRef.I32,
+                    TypeRef.I32,
+                    TypeRef.I32
+                },
+                TypeRef.I32),
+            module.Globals[0].Type);
+    }
+
+    [Fact]
+    public void Compile_RejectsInvalidFunctionTypesAndConversions()
+    {
+        string[] invalidSources =
+        [
+            "fn f(callback: fn(void) -> i32) -> i32 { return 1; }",
+            "var f: fn(i32) = fn (x: i32) -> i32 { return x; };",
+            "var f = fn (x) -> i32 { return x; };",
+            "var f: fn(typeof(1)) -> i32 = fn (x: i32) -> i32 { return x; };",
+            "fn f(a: i32) -> i32 { return a; } " +
+            "var g: fn(i64) -> i64 = f;",
+            "var p = print;",
+            "var p: fn(i32) -> i32 = print;",
+            "var x = 1; print(x(2));",
+            "fn outer() -> i32 { var x = 1; " +
+            "var f = fn () -> i32 { return x; }; return f(); }",
+            "fn f(a: i32) -> i32 { return a; } " +
+            "fn f(a: i32) -> i64 { return 1i64; }",
+            "fn f(a: i32) -> i32 { return a; } print(f(1i64));",
+            "fn f(a: int, b: real) -> i32 { return 1; } " +
+            "fn f(a: real, b: int) -> i32 { return 2; } " +
+            "print(f(1int, 2int));",
+            "fn f(a: i32) -> i32 { return a; } " +
+            "fn f(a: i64) -> i64 { return a; } var g = f;"
+        ];
+
+        foreach (string source in invalidSources)
+        {
+            Assert.Throws<CompileException>(() => Compile(source));
+        }
+    }
 }

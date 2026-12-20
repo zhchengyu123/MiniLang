@@ -46,7 +46,7 @@ internal sealed class Binder
 
     private readonly CompilationUnit _unit;
     private readonly RealContext _realContext;
-    private readonly Dictionary<string, FunctionSymbol> _functionsByName =
+    private readonly Dictionary<string, List<FunctionSymbol>> _functionsByName =
         new(StringComparer.Ordinal);
     private readonly List<FunctionSymbol> _functions = new();
     private readonly Dictionary<string, GlobalVariableSymbol> _globalsByName =
@@ -123,11 +123,13 @@ internal sealed class Binder
         }
 
         CheckRecursionRules();
+        ValidateOverloadSignatures();
     }
 
     private void PrepareFunctions()
     {
         _entryFunction = new FunctionSymbol(
+            "$script",
             "$script",
             0,
             _unit.EndLocation,
@@ -139,8 +141,8 @@ internal sealed class Binder
 
         _functions.Add(_entryFunction);
 
-        var functionNames = new HashSet<string>(StringComparer.Ordinal);
-        int nextFunctionId = 1;
+        var functionNameCounts =
+            new Dictionary<string, int>(StringComparer.Ordinal);
 
         foreach (TopLevelItem item in _unit.Items)
         {
@@ -157,52 +159,97 @@ internal sealed class Binder
                     "' 是保留的内置函数名。");
             }
 
-            if (!functionNames.Add(declaration.Name))
+            functionNameCounts.TryGetValue(
+                declaration.Name,
+                out int count);
+            functionNameCounts[declaration.Name] = count + 1;
+        }
+
+        var functionNameOrdinals =
+            new Dictionary<string, int>(StringComparer.Ordinal);
+        int nextFunctionId = 1;
+
+        foreach (TopLevelItem item in _unit.Items)
+        {
+            if (item is not FunctionDeclaration declaration)
             {
-                throw Error(
-                    declaration.NameLocation,
-                    "用户函数名称重复：'" + declaration.Name + "'。");
+                continue;
             }
 
-            ValidateParameters(declaration);
-
-            bool hasDeferredSignature =
-                declaration.Parameters.Any(
-                    parameter => parameter.Type.Type is null) ||
-                (declaration.ReturnTypeSyntax is not null &&
-                 declaration.ReturnTypeSyntax.Type is null);
-
-            TypeRef[] parameterTypes = declaration.Parameters
-                .Select(parameter => parameter.Type.Type ?? TypeRef.Void)
-                .ToArray();
-            string[] parameterNames = declaration.Parameters
-                .Select(parameter => parameter.Name)
-                .ToArray();
-
-            bool isReturnTypeInferred =
-                declaration.ReturnTypeSyntax is null;
-            TypeRef returnType =
-                declaration.ReturnTypeSyntax?.Type ?? TypeRef.Void;
-
-            var symbol = new FunctionSymbol(
+            functionNameOrdinals.TryGetValue(
                 declaration.Name,
-                nextFunctionId,
-                declaration.NameLocation,
-                returnType,
-                parameterTypes,
-                parameterNames,
-                isReturnTypeInferred,
-                isSignatureAvailable:
-                    !isReturnTypeInferred && !hasDeferredSignature,
-                isSignatureDeferred: hasDeferredSignature);
+                out int ordinal);
+            ordinal++;
+            functionNameOrdinals[declaration.Name] = ordinal;
 
-            symbol.Declaration = declaration;
-            declaration.Symbol = symbol;
+            string moduleName =
+                functionNameCounts[declaration.Name] > 1
+                    ? declaration.Name + "$" + ordinal
+                    : declaration.Name;
+            FunctionSymbol symbol = CreateFunctionSymbol(
+                declaration,
+                declaration.Name,
+                moduleName,
+                nextFunctionId);
 
-            _functionsByName.Add(declaration.Name, symbol);
+            if (!_functionsByName.TryGetValue(
+                    declaration.Name,
+                    out List<FunctionSymbol>? overloads))
+            {
+                overloads = new List<FunctionSymbol>();
+                _functionsByName.Add(
+                    declaration.Name,
+                    overloads);
+            }
+
+            overloads.Add(symbol);
             _functions.Add(symbol);
             nextFunctionId++;
         }
+    }
+
+    private FunctionSymbol CreateFunctionSymbol(
+        FunctionDeclaration declaration,
+        string sourceName,
+        string moduleName,
+        int functionId)
+    {
+        ValidateParameters(declaration);
+
+        bool hasDeferredSignature =
+            declaration.Parameters.Any(
+                parameter => parameter.Type.Type is null) ||
+            (declaration.ReturnTypeSyntax is not null &&
+             declaration.ReturnTypeSyntax.Type is null);
+
+        TypeRef[] parameterTypes = declaration.Parameters
+            .Select(parameter => parameter.Type.Type ?? TypeRef.Void)
+            .ToArray();
+        string[] parameterNames = declaration.Parameters
+            .Select(parameter => parameter.Name)
+            .ToArray();
+
+        bool isReturnTypeInferred =
+            declaration.ReturnTypeSyntax is null;
+        TypeRef returnType =
+            declaration.ReturnTypeSyntax?.Type ?? TypeRef.Void;
+
+        var symbol = new FunctionSymbol(
+            sourceName,
+            moduleName,
+            functionId,
+            declaration.NameLocation,
+            returnType,
+            parameterTypes,
+            parameterNames,
+            isReturnTypeInferred,
+            isSignatureAvailable:
+                !isReturnTypeInferred && !hasDeferredSignature,
+            isSignatureDeferred: hasDeferredSignature);
+
+        symbol.Declaration = declaration;
+        declaration.Symbol = symbol;
+        return symbol;
     }
 
     private void ValidateParameters(FunctionDeclaration declaration)
@@ -382,6 +429,32 @@ internal sealed class Binder
         }
     }
 
+    private TypeRef BindFunctionLiteral(
+        FunctionLiteralExpression expression)
+    {
+        string moduleName = "$fn" + _functions.Count;
+        var declaration = new FunctionDeclaration(
+            expression.Location,
+            moduleName,
+            expression.Location,
+            expression.Parameters,
+            expression.ReturnType,
+            expression.Body);
+        FunctionSymbol symbol = CreateFunctionSymbol(
+            declaration,
+            moduleName,
+            moduleName,
+            _functions.Count);
+
+        expression.Symbol = symbol;
+        _functions.Add(symbol);
+        BindFunction(declaration);
+
+        return TypeRef.FunctionTypeOf(
+            symbol.ParameterTypes,
+            symbol.ReturnType);
+    }
+
     private void ResolveDeferredSignature(
         FunctionDeclaration declaration,
         FunctionSymbol symbol)
@@ -479,6 +552,32 @@ internal sealed class Binder
             throw Error(
                 declaration.NameLocation,
                 "非 void 函数并非所有路径都返回值。");
+        }
+    }
+
+    private void ValidateOverloadSignatures()
+    {
+        foreach (KeyValuePair<string, List<FunctionSymbol>> pair in
+                 _functionsByName)
+        {
+            List<FunctionSymbol> overloads = pair.Value;
+
+            for (int left = 0; left < overloads.Count; left++)
+            {
+                for (int right = left + 1;
+                     right < overloads.Count;
+                     right++)
+                {
+                    if (overloads[left].ParameterTypes.SequenceEqual(
+                            overloads[right].ParameterTypes))
+                    {
+                        throw Error(
+                            overloads[right].Location,
+                            "函数 '" + pair.Key +
+                            "' 的重载参数类型重复；不能只根据返回类型重载函数。");
+                    }
+                }
+            }
         }
     }
 
@@ -840,13 +939,16 @@ internal sealed class Binder
             CharLiteralExpression character => BindCharLiteral(character),
             BoolLiteralExpression => TypeRef.Bool,
             StringLiteralExpression => TypeRef.String,
-            IdentifierExpression identifier => BindIdentifier(identifier),
+            IdentifierExpression identifier =>
+                BindIdentifier(identifier, expectedType),
             UnaryExpression unary => BindUnaryExpression(unary),
             BinaryExpression binary => BindBinaryExpression(binary),
             ConversionExpression conversion =>
                 BindConversionExpression(conversion),
             TypeOfExpression typeOf =>
                 BindTypeOfExpression(typeOf),
+            FunctionLiteralExpression functionLiteral =>
+                BindFunctionLiteral(functionLiteral),
             CallExpression call => BindCallExpression(call),
             ArrayLiteralExpression array =>
                 BindArrayLiteral(array, expectedType),
@@ -1267,26 +1369,215 @@ internal sealed class Binder
         return expression.TargetType;
     }
 
-    private TypeRef BindIdentifier(IdentifierExpression expression)
+    private TypeRef BindIdentifier(
+        IdentifierExpression expression,
+        TypeRef? expectedType)
     {
         VariableSymbol? symbol = LookupVariable(expression.Name);
 
-        if (symbol is null)
+        if (symbol is not null)
         {
-            if (_functionsByName.ContainsKey(expression.Name))
+            expression.Symbol = symbol;
+            return symbol.Type;
+        }
+
+        if (_functionsByName.TryGetValue(
+                expression.Name,
+                out List<FunctionSymbol>? userOverloads))
+        {
+            FunctionSymbol function =
+                ResolveUserFunctionReference(
+                    expression,
+                    userOverloads,
+                    expectedType);
+            expression.UserFunction = function;
+            return FunctionTypeOf(function);
+        }
+
+        IReadOnlyList<BuiltinDescriptor> builtinOverloads =
+            BuiltinCatalog.FindOverloads(expression.Name);
+
+        if (builtinOverloads.Count > 0)
+        {
+            BuiltinDescriptor builtin =
+                ResolveBuiltinReference(
+                    expression,
+                    builtinOverloads,
+                    expectedType);
+            expression.Builtin = builtin;
+            return FunctionTypeOf(builtin);
+        }
+
+        if (ArrayIntrinsicsByName.ContainsKey(expression.Name))
+        {
+            throw Error(
+                expression.Location,
+                "数组内建函数 '" + expression.Name +
+                "' 不能作为值使用。");
+        }
+
+        throw Error(
+            expression.Location,
+            "未定义的变量 '" + expression.Name + "'。");
+    }
+
+    private FunctionSymbol ResolveUserFunctionReference(
+        IdentifierExpression expression,
+        IReadOnlyList<FunctionSymbol> overloads,
+        TypeRef? expectedType)
+    {
+        if (expectedType is not null &&
+            !expectedType.IsFunction)
+        {
+            throw Error(
+                expression.Location,
+                "函数 '" + expression.Name +
+                "' 只能作为函数类型的值使用，目标类型为 " +
+                TypeName(expectedType) + "。");
+        }
+
+        var available = overloads
+            .Where(function => function.IsSignatureAvailable)
+            .ToArray();
+
+        if (available.Length == 0)
+        {
+            throw Error(
+                expression.Location,
+                SignatureUnavailableMessage(expression.Name, overloads));
+        }
+
+        if (expectedType is not null)
+        {
+            FunctionSymbol[] matches = available
+                .Where(function =>
+                    FunctionTypeOf(function) == expectedType)
+                .ToArray();
+
+            if (matches.Length == 1)
+            {
+                return matches[0];
+            }
+
+            if (matches.Length > 1)
             {
                 throw Error(
                     expression.Location,
-                    "函数 '" + expression.Name + "' 不能作为值使用。");
+                    "函数 '" + expression.Name +
+                    "' 的重载与函数类型 " +
+                    TypeName(expectedType) + " 匹配不唯一。");
             }
 
             throw Error(
                 expression.Location,
-                "未定义的变量 '" + expression.Name + "'。");
+                "函数 '" + expression.Name +
+                "' 没有与函数类型 " +
+                TypeName(expectedType) + " 匹配的重载。");
         }
 
-        expression.Symbol = symbol;
-        return symbol.Type;
+        if (available.Length > 1)
+        {
+            throw Error(
+                expression.Location,
+                "函数 '" + expression.Name +
+                "' 有多个重载，需要在目标函数类型上下文中使用。");
+        }
+
+        return available[0];
+    }
+
+    private BuiltinDescriptor ResolveBuiltinReference(
+        IdentifierExpression expression,
+        IReadOnlyList<BuiltinDescriptor> overloads,
+        TypeRef? expectedType)
+    {
+        if (expectedType is not null &&
+            !expectedType.IsFunction)
+        {
+            throw Error(
+                expression.Location,
+                "内置函数 '" + expression.Name +
+                "' 只能作为函数类型的值使用，目标类型为 " +
+                TypeName(expectedType) + "。");
+        }
+
+        if (expectedType is not null)
+        {
+            BuiltinDescriptor[] matches = overloads
+                .Where(builtin =>
+                    FunctionTypeOf(builtin) == expectedType)
+                .ToArray();
+
+            if (matches.Length == 1)
+            {
+                return matches[0];
+            }
+
+            if (matches.Length > 1)
+            {
+                throw Error(
+                    expression.Location,
+                    "内置函数 '" + expression.Name +
+                    "' 的重载与函数类型 " +
+                    TypeName(expectedType) + " 匹配不唯一。");
+            }
+
+            throw Error(
+                expression.Location,
+                "内置函数 '" + expression.Name +
+                "' 没有与函数类型 " +
+                TypeName(expectedType) + " 匹配的重载。");
+        }
+
+        if (overloads.Count > 1)
+        {
+            throw Error(
+                expression.Location,
+                "内置函数 '" + expression.Name +
+                "' 有多个重载，需要在目标函数类型上下文中使用。");
+        }
+
+        return overloads[0];
+    }
+
+    private static TypeRef FunctionTypeOf(FunctionSymbol function)
+    {
+        return TypeRef.FunctionTypeOf(
+            function.ParameterTypes,
+            function.ReturnType);
+    }
+
+    private static TypeRef FunctionTypeOf(BuiltinDescriptor builtin)
+    {
+        return TypeRef.FunctionTypeOf(
+            builtin.ParameterTypes,
+            builtin.ReturnType);
+    }
+
+    private static string SignatureUnavailableMessage(
+        string name,
+        IReadOnlyList<FunctionSymbol> overloads)
+    {
+        foreach (FunctionSymbol function in overloads)
+        {
+            if (function.IsSignatureAvailable)
+            {
+                continue;
+            }
+
+            if (function.IsSignatureDeferred &&
+                !function.IsReturnTypeInferred)
+            {
+                return "函数 '" + name +
+                    "' 的签名使用了 typeof 类型表达式，只能在函数声明位置之后调用。";
+            }
+
+            return "函数 '" + name +
+                "' 省略了返回类型，必须先定义后调用；" +
+                "递归或相互递归函数必须显式声明返回类型。";
+        }
+
+        return "函数 '" + name + "' 当前没有可用的签名。";
     }
 
     private TypeRef BindUnaryExpression(UnaryExpression expression)
@@ -1460,92 +1751,157 @@ internal sealed class Binder
 
     private TypeRef BindCallExpression(CallExpression expression)
     {
-        var argumentTypes = new TypeRef[expression.Arguments.Count];
-
-        FunctionSymbol? expectedFunction = null;
-        if (_functionsByName.TryGetValue(
-                expression.Name,
-                out FunctionSymbol? signature) &&
-            signature.IsSignatureAvailable &&
-            signature.ParameterTypes.Count == expression.Arguments.Count)
-        {
-            expectedFunction = signature;
-        }
-
-        for (int index = 0;
-             index < expression.Arguments.Count;
-             index++)
-        {
-            TypeRef argumentType =
-                BindExpression(
-                    expression.Arguments[index],
-                    expectedFunction?.ParameterTypes[index]);
-            RequireValue(
-                argumentType,
-                expression.Arguments[index].Location,
-                "函数实参");
-            argumentTypes[index] = argumentType;
-        }
-
         if (ArrayIntrinsicsByName.TryGetValue(
                 expression.Name,
                 out ArrayIntrinsic intrinsic))
         {
+            TypeRef[] intrinsicArgumentTypes =
+                BindCallArguments(expression, expectedTypes: null);
             return BindArrayIntrinsic(
                 expression,
                 intrinsic,
-                argumentTypes);
+                intrinsicArgumentTypes);
         }
 
         if (_functionsByName.TryGetValue(
                 expression.Name,
-                out FunctionSymbol? function))
+                out List<FunctionSymbol>? overloads))
         {
-            if (!function.IsSignatureAvailable)
-            {
-                if (function.IsSignatureDeferred &&
-                    !function.IsReturnTypeInferred)
-                {
-                    throw Error(
-                        expression.Location,
-                        "函数 '" + expression.Name +
-                        "' 的签名使用了 typeof 类型表达式，只能在函数声明位置之后调用。");
-                }
+            return BindUserFunctionCall(expression, overloads);
+        }
 
+        IReadOnlyList<BuiltinDescriptor> builtinOverloads =
+            BuiltinCatalog.FindOverloads(expression.Name);
+
+        if (builtinOverloads.Count > 0)
+        {
+            TypeRef[] argumentTypes =
+                BindCallArguments(expression, expectedTypes: null);
+            BuiltinDescriptor builtin =
+                ResolveBuiltinOverload(expression, argumentTypes);
+            expression.Builtin = builtin;
+            return builtin.ReturnType;
+        }
+
+        VariableSymbol? variable = LookupVariable(expression.Name);
+
+        if (variable is not null)
+        {
+            if (!variable.Type.IsFunction)
+            {
                 throw Error(
                     expression.Location,
-                    "函数 '" + expression.Name +
-                    "' 省略了返回类型，必须先定义后调用；" +
-                    "递归或相互递归函数必须显式声明返回类型。");
+                    "变量 '" + expression.Name +
+                    "' 不是函数类型，不能调用。");
             }
 
-            if (expression.Arguments.Count !=
-                function.ParameterTypes.Count)
-            {
-                throw Error(
-                    expression.Location,
-                    "函数 '" + expression.Name + "' 需要 " +
-                    function.ParameterTypes.Count +
-                    " 个参数，但提供了 " +
-                    expression.Arguments.Count + " 个。");
-            }
+            FunctionTypeInfo functionType =
+                variable.Type.FunctionType ??
+                throw new InvalidOperationException(
+                    "函数类型缺少函数签名。");
+            TypeRef?[] expectedTypes = functionType.ParameterTypes
+                .Select(type => (TypeRef?)type)
+                .ToArray();
+            TypeRef[] argumentTypes =
+                BindCallArguments(expression, expectedTypes);
 
             for (int index = 0;
-                 index < expression.Arguments.Count;
+                 index < argumentTypes.Length;
                  index++)
             {
-                TypeRef argumentType = argumentTypes[index];
                 TypeRef parameterType =
-                    function.ParameterTypes[index];
+                    functionType.ParameterTypes[index];
 
-                if (!CanConvert(argumentType, parameterType))
+                if (!CanConvert(argumentTypes[index], parameterType))
                 {
                     throw Error(
                         expression.Arguments[index].Location,
                         "第 " + (index + 1) + " 个实参类型 " +
-                        TypeName(argumentType) +
+                        TypeName(argumentTypes[index]) +
+                        " 不能转换为函数值参数类型 " +
+                        TypeName(parameterType) + "。");
+                }
+            }
+
+            expression.IndirectVariable = variable;
+            return functionType.ReturnType;
+        }
+
+        throw Error(
+            expression.Location,
+            "未定义的函数 '" + expression.Name + "'。");
+    }
+
+    private TypeRef BindUserFunctionCall(
+        CallExpression expression,
+        IReadOnlyList<FunctionSymbol> overloads)
+    {
+        FunctionSymbol[] candidates = overloads
+            .Where(function =>
+                function.IsSignatureAvailable &&
+                function.ParameterTypes.Count ==
+                    expression.Arguments.Count)
+            .ToArray();
+
+        if (candidates.Length == 0)
+        {
+            bool hasMatchingArity = overloads.Any(
+                function =>
+                    function.ParameterTypes.Count ==
+                    expression.Arguments.Count);
+
+            if (hasMatchingArity &&
+                overloads.Any(function =>
+                    !function.IsSignatureAvailable))
+            {
+                throw Error(
+                    expression.Location,
+                    SignatureUnavailableMessage(
+                        expression.Name,
+                        overloads));
+            }
+
+            if (hasMatchingArity)
+            {
+                throw Error(
+                    expression.Location,
+                    "函数 '" + expression.Name +
+                    "' 当前没有匹配的可调用重载。");
+            }
+
+            throw Error(
+                expression.Location,
+                "函数 '" + expression.Name +
+                "' 没有支持 " +
+                expression.Arguments.Count +
+                " 个参数的重载。");
+        }
+
+        if (candidates.Length == 1)
+        {
+            FunctionSymbol function = candidates[0];
+            TypeRef?[] expectedTypes = function.ParameterTypes
+                .Select(type => (TypeRef?)type)
+                .ToArray();
+            TypeRef[] argumentTypes =
+                BindCallArguments(expression, expectedTypes);
+
+            for (int index = 0;
+                 index < argumentTypes.Length;
+                 index++)
+            {
+                TypeRef parameterType =
+                    function.ParameterTypes[index];
+
+                if (!CanConvert(argumentTypes[index], parameterType))
+                {
+                    throw Error(
+                        expression.Arguments[index].Location,
+                        "第 " + (index + 1) + " 个实参类型 " +
+                        TypeName(argumentTypes[index]) +
                         " 不能转换为函数 '" + function.Name +
-                        "' 的参数类型 " + TypeName(parameterType) + "。");
+                        "' 的参数类型 " +
+                        TypeName(parameterType) + "。");
                 }
             }
 
@@ -1554,21 +1910,133 @@ internal sealed class Binder
             return function.ReturnType;
         }
 
-        IReadOnlyList<BuiltinDescriptor> overloads =
-            BuiltinCatalog.FindOverloads(expression.Name);
+        TypeRef?[] commonExpectedTypes =
+            new TypeRef?[expression.Arguments.Count];
 
-        if (overloads.Count == 0)
+        for (int index = 0;
+             index < expression.Arguments.Count;
+             index++)
         {
-            throw Error(
-                expression.Location,
-                "未定义的函数 '" + expression.Name + "'。");
+            TypeRef? common =
+                candidates[0].ParameterTypes[index];
+
+            for (int candidateIndex = 1;
+                 candidateIndex < candidates.Length;
+                 candidateIndex++)
+            {
+                if (candidates[candidateIndex]
+                        .ParameterTypes[index] != common)
+                {
+                    common = null;
+                    break;
+                }
+            }
+
+            commonExpectedTypes[index] = common;
         }
 
-        BuiltinDescriptor builtin =
-            ResolveBuiltinOverload(expression, argumentTypes);
+        TypeRef[] actualTypes =
+            BindCallArguments(expression, commonExpectedTypes);
+        var exactMatches = new List<FunctionSymbol>();
+        var compatibleMatches = new List<FunctionSymbol>();
 
-        expression.Builtin = builtin;
-        return builtin.ReturnType;
+        foreach (FunctionSymbol candidate in candidates)
+        {
+            bool exact = true;
+            bool compatible = true;
+
+            for (int index = 0;
+                 index < actualTypes.Length;
+                 index++)
+            {
+                if (actualTypes[index] !=
+                    candidate.ParameterTypes[index])
+                {
+                    exact = false;
+                }
+
+                if (!CanConvert(
+                        actualTypes[index],
+                        candidate.ParameterTypes[index]))
+                {
+                    compatible = false;
+                    break;
+                }
+            }
+
+            if (!compatible)
+            {
+                continue;
+            }
+
+            compatibleMatches.Add(candidate);
+
+            if (exact)
+            {
+                exactMatches.Add(candidate);
+            }
+        }
+
+        List<FunctionSymbol> matches = exactMatches.Count > 0
+            ? exactMatches
+            : compatibleMatches;
+
+        if (matches.Count == 0)
+        {
+            string actualText = string.Join(
+                ", ",
+                actualTypes.Select(TypeName));
+            throw Error(
+                expression.Location,
+                "函数 '" + expression.Name +
+                "' 没有与实参类型 (" + actualText +
+                ") 匹配的重载。");
+        }
+
+        if (matches.Count > 1)
+        {
+            string signatureText = string.Join(
+                "；",
+                matches.Select(function =>
+                    TypeName(FunctionTypeOf(function))));
+            throw Error(
+                expression.Location,
+                "调用函数 '" + expression.Name +
+                "' 时重载不唯一：" + signatureText + "。");
+        }
+
+        FunctionSymbol selected = matches[0];
+        expression.UserFunction = selected;
+        AddCallEdge(selected.FunctionId);
+        return selected.ReturnType;
+    }
+
+    private TypeRef[] BindCallArguments(
+        CallExpression expression,
+        IReadOnlyList<TypeRef?>? expectedTypes)
+    {
+        var argumentTypes =
+            new TypeRef[expression.Arguments.Count];
+
+        for (int index = 0;
+             index < expression.Arguments.Count;
+             index++)
+        {
+            TypeRef? expectedType =
+                expectedTypes is not null
+                    ? expectedTypes[index]
+                    : null;
+            TypeRef argumentType = BindExpression(
+                expression.Arguments[index],
+                expectedType);
+            RequireValue(
+                argumentType,
+                expression.Arguments[index].Location,
+                "函数实参");
+            argumentTypes[index] = argumentType;
+        }
+
+        return argumentTypes;
     }
 
     private TypeRef BindArrayIntrinsic(

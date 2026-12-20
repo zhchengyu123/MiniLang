@@ -364,6 +364,29 @@ public static class ModuleValidator
 
                 break;
 
+            case OpCode.FunctionRef:
+                CheckIndex(
+                    instruction.Operand1,
+                    module.Functions.Count,
+                    "函数引用索引",
+                    function,
+                    instructionIndex);
+                break;
+
+            case OpCode.BuiltinRef:
+                if (!BuiltinCatalog.TryGetById(
+                        (BuiltinId)instruction.Operand1,
+                        out _))
+                {
+                    throw Fail(
+                        "函数 '" + function.Name + "' 的第 " +
+                        instructionIndex +
+                        " 条 builtin_ref 使用了未知的内置函数 ID " +
+                        instruction.Operand1 + "。");
+                }
+
+                break;
+
             case OpCode.Convert:
                 if (!TypeRefInfo.TryGetScalarType(
                         instruction.Operand1,

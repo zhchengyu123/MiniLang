@@ -696,6 +696,9 @@ internal sealed class Parser
             case TokenKind.TypeOf:
                 return ParseTypeOfExpression();
 
+            case TokenKind.Fn:
+                return ParseFunctionLiteral();
+
             case TokenKind.LeftBracket:
                 return ParseArrayLiteral();
 
@@ -715,6 +718,56 @@ internal sealed class Parser
             default:
                 throw Error(Current, "此处需要表达式。");
         }
+    }
+
+    private Expression ParseFunctionLiteral()
+    {
+        Token fnToken = Advance();
+        Expect(
+            TokenKind.LeftParen,
+            "匿名函数需要 '('。");
+
+        var parameters = new List<ParameterSyntax>();
+
+        if (!Check(TokenKind.RightParen))
+        {
+            do
+            {
+                Token parameterName = Expect(
+                    TokenKind.Identifier,
+                    "参数名必须是标识符。");
+
+                Expect(
+                    TokenKind.Colon,
+                    "参数名后需要 ':' 和类型。");
+
+                TypeSyntax parameterType = ParseType();
+                parameters.Add(new ParameterSyntax(
+                    parameterName.Location,
+                    parameterName.Text,
+                    parameterType));
+            }
+            while (Match(TokenKind.Comma));
+        }
+
+        Expect(
+            TokenKind.RightParen,
+            "参数列表后需要 ')'。");
+
+        TypeSyntax? returnType = null;
+
+        if (Match(TokenKind.Arrow))
+        {
+            returnType = ParseType();
+        }
+
+        BlockStatement body = ParseBlockStatement();
+
+        return new FunctionLiteralExpression(
+            fnToken.Location,
+            parameters,
+            returnType,
+            body);
     }
 
     private Expression ParseArrayLiteral()
@@ -834,6 +887,11 @@ internal sealed class Parser
     {
         Token token = Current;
 
+        if (token.Kind == TokenKind.Fn)
+        {
+            return ParseFunctionType();
+        }
+
         if (token.Kind == TokenKind.TypeOf)
         {
             return ParseTypeOfType();
@@ -875,6 +933,69 @@ internal sealed class Parser
         }
 
         return new TypeSyntax(token.Location, type);
+    }
+
+    private TypeSyntax ParseFunctionType()
+    {
+        Token start = Advance();
+        Expect(
+            TokenKind.LeftParen,
+            "函数类型需要 '('。");
+
+        var parameterTypes = new List<TypeRef>();
+
+        if (!Check(TokenKind.RightParen))
+        {
+            while (true)
+            {
+                TypeSyntax parameterSyntax = ParseType();
+
+                if (parameterSyntax.Type is not TypeRef parameterType)
+                {
+                    throw new CompileException(
+                        parameterSyntax.Location,
+                        "函数类型的参数不能使用 typeof 类型表达式。");
+                }
+
+                if (!TypeRefInfo.IsValueType(parameterType))
+                {
+                    throw new CompileException(
+                        parameterSyntax.Location,
+                        "函数类型的参数不能是 void。");
+                }
+
+                parameterTypes.Add(parameterType);
+
+                if (Match(TokenKind.Comma))
+                {
+                    continue;
+                }
+
+                break;
+            }
+        }
+
+        Expect(
+            TokenKind.RightParen,
+            "函数类型需要 ')'。");
+        Expect(
+            TokenKind.Arrow,
+            "函数类型需要 '->'。");
+
+        TypeSyntax returnSyntax = ParseType();
+
+        if (returnSyntax.Type is not TypeRef returnType)
+        {
+            throw new CompileException(
+                returnSyntax.Location,
+                "函数类型的返回类型不能使用 typeof 类型表达式。");
+        }
+
+        return new TypeSyntax(
+            start.Location,
+            TypeRef.FunctionTypeOf(
+                parameterTypes,
+                returnType));
     }
 
     private TypeSyntax ParseTypeOfType()

@@ -462,6 +462,10 @@ internal sealed class IdentifierExpression : Expression
     public string Name { get; }
 
     public VariableSymbol? Symbol { get; set; }
+
+    public FunctionSymbol? UserFunction { get; set; }
+
+    public BuiltinDescriptor? Builtin { get; set; }
 }
 
 internal sealed class UnaryExpression : Expression
@@ -560,6 +564,33 @@ internal sealed class CallExpression : Expression
     public BuiltinDescriptor? Builtin { get; set; }
 
     public ArrayIntrinsic? Intrinsic { get; set; }
+
+    public VariableSymbol? IndirectVariable { get; set; }
+}
+
+internal sealed class FunctionLiteralExpression : Expression
+{
+    public FunctionLiteralExpression(
+        SourceLocation location,
+        IReadOnlyList<ParameterSyntax> parameters,
+        TypeSyntax? returnType,
+        BlockStatement body)
+        : base(location)
+    {
+        ArgumentNullException.ThrowIfNull(parameters);
+        ArgumentNullException.ThrowIfNull(body);
+        Parameters = parameters.ToArray();
+        ReturnType = returnType;
+        Body = body;
+    }
+
+    public IReadOnlyList<ParameterSyntax> Parameters { get; }
+
+    public TypeSyntax? ReturnType { get; }
+
+    public BlockStatement Body { get; }
+
+    public FunctionSymbol? Symbol { get; set; }
 }
 
 internal sealed class ArrayLiteralExpression : Expression

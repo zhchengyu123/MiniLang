@@ -306,6 +306,20 @@ public static class MiniLangDisassembler
                 instruction.Operand2.ToString(
                     CultureInfo.InvariantCulture),
 
+            OpCode.FunctionRef =>
+                mnemonic + " " +
+                module.Functions[instruction.Operand1].Name,
+
+            OpCode.BuiltinRef =>
+                mnemonic + " " +
+                BuiltinCatalog.GetById(
+                    (BuiltinId)instruction.Operand1).Symbol,
+
+            OpCode.CallIndirect =>
+                mnemonic + " " +
+                instruction.Operand1.ToString(
+                    CultureInfo.InvariantCulture),
+
             OpCode.Convert =>
                 mnemonic + " " +
                 (TypeRefInfo.TryGetScalarType(

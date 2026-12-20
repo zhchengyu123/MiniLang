@@ -637,6 +637,118 @@ public sealed class BytecodeTests
             () => ModuleValidator.Validate(negativeCount));
     }
 
+    [Fact]
+    public void BytecodeSerializer_RoundTripsFunctionTypes()
+    {
+        TypeRef functionType = TypeRef.FunctionTypeOf(
+            new[] { TypeRef.I32, TypeRef.I32 },
+            TypeRef.I32);
+        var use = new FunctionInfo(
+            "use",
+            TypeRef.Void,
+            new[] { functionType },
+            new[] { "callback" },
+            Array.Empty<TypeRef>(),
+            Array.Empty<string>(),
+            new[] { new Instruction(OpCode.ReturnVoid) });
+        var module = new BytecodeModule(
+            50,
+            0,
+            new[] { Value.FromType(functionType) },
+            new[] { new GlobalInfo("callback", functionType) },
+            new[]
+            {
+                Entry(new Instruction(OpCode.ReturnVoid)),
+                use
+            });
+
+        byte[] bytes = BytecodeSerializer.Serialize(module);
+        BytecodeModule loaded = BytecodeSerializer.Deserialize(bytes);
+
+        AssertModulesEqual(module, loaded);
+        Assert.Equal(bytes, BytecodeSerializer.Serialize(loaded));
+        Assert.Equal(
+            functionType,
+            loaded.Constants[0].AsType());
+        Assert.Equal(
+            functionType,
+            loaded.Globals[0].Type);
+        Assert.Equal(
+            functionType,
+            loaded.Functions[1].ParameterTypes[0]);
+        Assert.Equal(
+            "fn(i32, i32) -> i32",
+            TypeRefInfo.ToKeyword(
+                loaded.Functions[1].ParameterTypes[0]));
+    }
+
+    [Fact]
+    public void ModuleValidator_ValidatesFunctionReferenceOperands()
+    {
+        var valid = new BytecodeModule(
+            50,
+            0,
+            Array.Empty<Value>(),
+            Array.Empty<GlobalInfo>(),
+            new[]
+            {
+                Entry(
+                    new Instruction(OpCode.FunctionRef, 0),
+                    new Instruction(
+                        OpCode.BuiltinRef,
+                        (int)BuiltinId.PrintI32),
+                    new Instruction(OpCode.CallIndirect, 0),
+                    new Instruction(OpCode.ReturnVoid))
+            });
+
+        ModuleValidator.Validate(valid);
+
+        var invalidFunction = new BytecodeModule(
+            50,
+            0,
+            Array.Empty<Value>(),
+            Array.Empty<GlobalInfo>(),
+            new[]
+            {
+                Entry(
+                    new Instruction(OpCode.FunctionRef, 1),
+                    new Instruction(OpCode.ReturnVoid))
+            });
+
+        Assert.Throws<BytecodeValidationException>(
+            () => ModuleValidator.Validate(invalidFunction));
+
+        var invalidBuiltin = new BytecodeModule(
+            50,
+            0,
+            Array.Empty<Value>(),
+            Array.Empty<GlobalInfo>(),
+            new[]
+            {
+                Entry(
+                    new Instruction(OpCode.BuiltinRef, 999),
+                    new Instruction(OpCode.ReturnVoid))
+            });
+
+        Assert.Throws<BytecodeValidationException>(
+            () => ModuleValidator.Validate(invalidBuiltin));
+
+        var negativeArgumentCount = new BytecodeModule(
+            50,
+            0,
+            Array.Empty<Value>(),
+            Array.Empty<GlobalInfo>(),
+            new[]
+            {
+                Entry(
+                    new Instruction(OpCode.CallIndirect, -1),
+                    new Instruction(OpCode.ReturnVoid))
+            });
+
+        Assert.Throws<BytecodeValidationException>(
+            () => ModuleValidator.Validate(negativeArgumentCount));
+    }
+
     private static FunctionInfo Entry(params Instruction[] instructions)
     {
         return new FunctionInfo(

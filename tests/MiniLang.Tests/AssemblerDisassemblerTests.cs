@@ -888,6 +888,91 @@ public sealed class AssemblerDisassemblerTests
     }
 
     [Fact]
+    public void Assembler_FunctionTypesAndFunctionInstructionsRoundTrip()
+    {
+        string source = Text(
+            ".precision 50",
+            ".entry main",
+            ".const t0: type = fn(i32, i32) -> i32",
+            ".const c0: i32 = 12",
+            ".const c1: i32 = 30",
+            ".const c2: i32 = 7",
+            ".global callback: fn(i32, i32) -> i32",
+            ".func main() -> void",
+            "    function_ref add",
+            "    push c0",
+            "    push c1",
+            "    call_indirect 2",
+            "    call_builtin print_i32, 1",
+            "    builtin_ref print_i32",
+            "    push c2",
+            "    call_indirect 1",
+            "    return_void",
+            ".endfunc",
+            ".func add(a: i32, b: i32) -> i32",
+            "    load_local a",
+            "    load_local b",
+            "    add",
+            "    return",
+            ".endfunc",
+            ".func apply(" +
+            "callback: fn(i32, i32) -> i32, a: i32, b: i32) -> i32",
+            "    load_local callback",
+            "    load_local a",
+            "    load_local b",
+            "    call_indirect 2",
+            "    return",
+            ".endfunc",
+            ".func identity(value: i32) -> i32",
+            "    load_local value",
+            "    return",
+            ".endfunc",
+            ".func make() -> fn(i32) -> i32",
+            "    function_ref identity",
+            "    return",
+            ".endfunc");
+        BytecodeModule module = Assemble(source);
+        TypeRef functionType = TypeRef.FunctionTypeOf(
+            new[] { TypeRef.I32, TypeRef.I32 },
+            TypeRef.I32);
+
+        Assert.Equal(TypeRef.Type, module.Constants[0].Type);
+        Assert.Equal(functionType, module.Constants[0].AsType());
+        Assert.Equal(functionType, module.Globals[0].Type);
+        Assert.Equal(
+            functionType,
+            module.Functions[2].ParameterTypes[0]);
+        Assert.Equal("42\n7\n", Execute(module));
+
+        string disassembly = Disassemble(module);
+        Assert.Contains(
+            ".const c0: type = fn(i32, i32) -> i32",
+            disassembly);
+        Assert.Contains(
+            "function_ref add",
+            disassembly);
+        Assert.Contains(
+            "builtin_ref print_i32",
+            disassembly);
+        Assert.Contains(
+            "call_indirect 2",
+            disassembly);
+        Assert.Contains(
+            "fn(i32, i32) -> i32",
+            disassembly);
+        Assert.Contains(
+            "-> fn(i32) -> i32",
+            disassembly);
+
+        BytecodeModule reassembled = Assemble(disassembly);
+
+        Assert.Equal(
+            BytecodeSerializer.Serialize(module),
+            BytecodeSerializer.Serialize(reassembled));
+        Assert.Equal("42\n7\n", Execute(reassembled));
+    }
+
+    [Fact]
     public void Assembler_RejectsInvalidArrayText()
     {
         string[][] invalidSources =
@@ -971,6 +1056,67 @@ public sealed class AssemblerDisassemblerTests
                 ".func main() -> void",
                 "    array_repeat_fixed i32, -1",
                 "    return_void",
+                ".endfunc"
+            }
+        ];
+
+        foreach (string[] lines in invalidSources)
+        {
+            Assert.Throws<AssemblyException>(
+                () => Assemble(Text(lines)));
+        }
+    }
+
+    [Fact]
+    public void Assembler_RejectsInvalidFunctionText()
+    {
+        string[][] invalidSources =
+        [
+            new[]
+            {
+                ".precision 50",
+                ".entry main",
+                ".func main() -> void",
+                "    function_ref missing",
+                "    return_void",
+                ".endfunc"
+            },
+            new[]
+            {
+                ".precision 50",
+                ".entry main",
+                ".func main() -> void",
+                "    builtin_ref not_a_builtin",
+                "    return_void",
+                ".endfunc"
+            },
+            new[]
+            {
+                ".precision 50",
+                ".entry main",
+                ".func main() -> void",
+                "    call_indirect -1",
+                "    return_void",
+                ".endfunc"
+            },
+            new[]
+            {
+                ".precision 50",
+                ".entry main",
+                ".const c0: i32 = 1",
+                ".func main(callback: fn(void) -> i32) -> i32",
+                "    push c0",
+                "    return",
+                ".endfunc"
+            },
+            new[]
+            {
+                ".precision 50",
+                ".entry main",
+                ".const c0: i32 = 1",
+                ".func main(callback: fn(i32)) -> i32",
+                "    push c0",
+                "    return",
                 ".endfunc"
             }
         ];

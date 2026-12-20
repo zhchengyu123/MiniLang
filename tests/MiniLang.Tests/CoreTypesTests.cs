@@ -260,6 +260,100 @@ public sealed class CoreTypesTests
     }
 
     [Fact]
+    public void Value_SupportsFirstClassFunctionValues()
+    {
+        TypeRef functionType = TypeRef.FunctionTypeOf(
+            new[] { TypeRef.I32, TypeRef.I32 },
+            TypeRef.I32);
+        FunctionValue reference = FunctionValue.UserFunction(
+            7,
+            functionType);
+        Value value = Value.FromFunction(reference);
+        Value same = Value.FromFunction(FunctionValue.UserFunction(
+            7,
+            TypeRef.FunctionTypeOf(
+                new[] { TypeRef.I32, TypeRef.I32 },
+                TypeRef.I32)));
+        Value different = Value.FromFunction(FunctionValue.UserFunction(
+            8,
+            functionType));
+
+        Assert.Equal(functionType, value.Type);
+        Assert.True(value.IsFunction);
+        Assert.Same(reference, value.AsFunction());
+        Assert.Equal(value, same);
+        Assert.NotEqual(value, different);
+        Assert.Equal(value.GetHashCode(), same.GetHashCode());
+        Assert.Contains(
+            "fn(i32, i32) -> i32",
+            value.ToString());
+
+        Value nullFunction = Value.FromFunction(
+            FunctionValue.Null(functionType));
+        Assert.True(nullFunction.IsFunction);
+        Assert.True(nullFunction.AsFunction().IsNull);
+
+        Assert.Throws<InvalidOperationException>(
+            () => Value.FromInt(1).AsFunction());
+        Assert.Throws<ArgumentException>(
+            () => Value.FromFunction(
+                FunctionValue.UserFunction(1, TypeRef.I32)));
+        Assert.Throws<ArgumentException>(
+            () => FunctionValue.Null(TypeRef.I32));
+    }
+
+    [Fact]
+    public void TypeRef_StructuralFunctionTypes()
+    {
+        TypeRef functionType = TypeRef.FunctionTypeOf(
+            new[] { TypeRef.I32, TypeRef.F64 },
+            TypeRef.Bool);
+        TypeRef same = TypeRef.FunctionTypeOf(
+            new[] { TypeRef.I32, TypeRef.F64 },
+            TypeRef.Bool);
+        TypeRef different = TypeRef.FunctionTypeOf(
+            new[] { TypeRef.I32 },
+            TypeRef.Bool);
+        TypeRef returnsVoid = TypeRef.FunctionTypeOf(
+            Array.Empty<TypeRef>(),
+            TypeRef.Void);
+        TypeRef nested = TypeRef.FunctionTypeOf(
+            new[] { functionType },
+            TypeRef.I32);
+
+        Assert.Equal(TypeKind.Function, functionType.Kind);
+        Assert.True(functionType.IsFunction);
+        Assert.True(TypeRefInfo.IsFunction(functionType));
+        Assert.True(TypeRefInfo.IsValueType(functionType));
+        Assert.True(TypeRefInfo.IsValid(functionType));
+        Assert.False(TypeRefInfo.IsNumeric(functionType));
+        Assert.False(TypeRefInfo.IsCastTarget(functionType));
+        Assert.False(
+            TypeRefInfo.CanExplicitConvert(
+                functionType,
+                functionType));
+        Assert.Equal(functionType, same);
+        Assert.Equal(functionType.GetHashCode(), same.GetHashCode());
+        Assert.NotEqual(functionType, different);
+        Assert.Equal(
+            "fn(i32, f64) -> bool",
+            TypeRefInfo.ToKeyword(functionType));
+        Assert.Equal(
+            "fn() -> void",
+            TypeRefInfo.ToKeyword(returnsVoid));
+        Assert.Equal(
+            "fn(fn(i32, f64) -> bool) -> i32",
+            TypeRefInfo.ToKeyword(nested));
+        Assert.Throws<ArgumentException>(
+            () => TypeRef.FunctionTypeOf(
+                new[] { TypeRef.Void },
+                TypeRef.I32));
+        Assert.Throws<ArgumentException>(
+            () => TypeRefInfo.GetScalarCode(functionType));
+        Assert.False(TypeRefInfo.TryGetScalarType(21, out _));
+    }
+
+    [Fact]
     public void BuiltinCatalog_ContainsStableIdsAndSymbols()
     {
         Assert.Equal(42, BuiltinCatalog.All.Count);
@@ -338,7 +432,7 @@ public sealed class CoreTypesTests
     [Fact]
     public void OpCodeInfo_MapsMnemonicsAndOperandCounts()
     {
-        Assert.Equal(45, OpCodeInfo.All.Count);
+        Assert.Equal(48, OpCodeInfo.All.Count);
         Assert.Equal((byte)0x00, (byte)OpCode.Push);
         Assert.Equal((byte)0x0E, (byte)OpCode.Pow);
         Assert.Equal((byte)0x16, (byte)OpCode.IntToReal);
@@ -350,6 +444,9 @@ public sealed class CoreTypesTests
         Assert.Equal((byte)0x2A, (byte)OpCode.ArrayIndexOf);
         Assert.Equal((byte)0x2B, (byte)OpCode.ArrayNewFixed);
         Assert.Equal((byte)0x2C, (byte)OpCode.ArrayRepeatFixed);
+        Assert.Equal((byte)0x2D, (byte)OpCode.FunctionRef);
+        Assert.Equal((byte)0x2E, (byte)OpCode.BuiltinRef);
+        Assert.Equal((byte)0x2F, (byte)OpCode.CallIndirect);
 
         Assert.Equal(1, OpCodeInfo.OperandCount(OpCode.Push));
         Assert.Equal(0, OpCodeInfo.OperandCount(OpCode.Add));
@@ -366,6 +463,12 @@ public sealed class CoreTypesTests
         Assert.Equal("array_repeat_fixed", OpCodeInfo.GetMnemonic(OpCode.ArrayRepeatFixed));
         Assert.Equal(2, OpCodeInfo.OperandCount(OpCode.ArrayNewFixed));
         Assert.Equal(2, OpCodeInfo.OperandCount(OpCode.ArrayRepeatFixed));
+        Assert.Equal(1, OpCodeInfo.OperandCount(OpCode.FunctionRef));
+        Assert.Equal(1, OpCodeInfo.OperandCount(OpCode.BuiltinRef));
+        Assert.Equal(1, OpCodeInfo.OperandCount(OpCode.CallIndirect));
+        Assert.Equal("function_ref", OpCodeInfo.GetMnemonic(OpCode.FunctionRef));
+        Assert.Equal("builtin_ref", OpCodeInfo.GetMnemonic(OpCode.BuiltinRef));
+        Assert.Equal("call_indirect", OpCodeInfo.GetMnemonic(OpCode.CallIndirect));
 
         Assert.True(OpCodeInfo.TryParseMnemonic("jump_if_false", out OpCode jump));
         Assert.Equal(OpCode.JumpIfFalse, jump);
@@ -396,6 +499,15 @@ public sealed class CoreTypesTests
                 OpCode.ArrayRepeatFixed,
                 TypeRefInfo.GetScalarCode(TypeRef.F64),
                 2).ToString());
+        Assert.Equal(
+            "function_ref 3",
+            new Instruction(OpCode.FunctionRef, 3).ToString());
+        Assert.Equal(
+            "builtin_ref 16",
+            new Instruction(OpCode.BuiltinRef, 16).ToString());
+        Assert.Equal(
+            "call_indirect 2",
+            new Instruction(OpCode.CallIndirect, 2).ToString());
     }
 
     [Fact]

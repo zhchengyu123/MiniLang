@@ -776,7 +776,27 @@ internal sealed partial class AssemblyParser
             OpCodeInfo.GetDefinition(code);
         AssemblyInstruction instruction;
 
-        if (definition.OperandCount == 0)
+        if (code == OpCode.CallIndirect)
+        {
+            int index = 1;
+            AssemblyToken argumentToken = Expect(
+                tokens,
+                ref index,
+                AssemblyTokenKind.Number,
+                lineNumber,
+                "call_indirect 需要非负整数实参数量。");
+            int argumentCount = ParseNonNegativeInt(
+                argumentToken,
+                lineNumber,
+                "call_indirect 需要非负整数实参数量。");
+            EnsureEndOfLine(tokens, index, lineNumber);
+            instruction = new AssemblyInstruction(
+                code,
+                lineNumber,
+                argumentCount: argumentCount,
+                argumentCountColumn: argumentToken.Column);
+        }
+        else if (definition.OperandCount == 0)
         {
             EnsureEndOfLine(tokens, 1, lineNumber);
             instruction = new AssemblyInstruction(
@@ -1079,6 +1099,21 @@ internal sealed partial class AssemblyParser
                     instruction.ArgumentCount);
             }
 
+            case OpCode.FunctionRef:
+                return new Instruction(
+                    instruction.Code,
+                    ResolveFunction(instruction));
+
+            case OpCode.BuiltinRef:
+                return new Instruction(
+                    instruction.Code,
+                    ResolveBuiltin(instruction));
+
+            case OpCode.CallIndirect:
+                return new Instruction(
+                    instruction.Code,
+                    instruction.ArgumentCount);
+
             case OpCode.Convert:
             {
                 string symbol = instruction.SymbolName!;
@@ -1269,6 +1304,16 @@ internal sealed partial class AssemblyParser
     {
         AssemblyToken token = TokenAt(tokens, index);
 
+        if (token.Kind == AssemblyTokenKind.Identifier &&
+            token.Text == "fn")
+        {
+            return ParseFunctionType(
+                tokens,
+                ref index,
+                lineNumber,
+                context);
+        }
+
         if (token.Kind == AssemblyTokenKind.LeftBracket)
         {
             index++;
@@ -1391,6 +1436,83 @@ internal sealed partial class AssemblyParser
         }
 
         return type;
+    }
+
+    private TypeRef ParseFunctionType(
+        IReadOnlyList<AssemblyToken> tokens,
+        ref int index,
+        int lineNumber,
+        string context)
+    {
+        AssemblyToken start = TokenAt(tokens, index);
+        index++;
+        Expect(
+            tokens,
+            ref index,
+            AssemblyTokenKind.LeftParen,
+            lineNumber,
+            "函数类型需要 '('。");
+
+        var parameterTypes = new List<TypeRef>();
+
+        if (TokenAt(tokens, index).Kind !=
+            AssemblyTokenKind.RightParen)
+        {
+            while (true)
+            {
+                parameterTypes.Add(ParseType(
+                    tokens,
+                    ref index,
+                    lineNumber,
+                    allowVoid: false,
+                    context + "函数参数",
+                    "函数类型需要参数类型。"));
+
+                if (TokenAt(tokens, index).Kind ==
+                    AssemblyTokenKind.Comma)
+                {
+                    index++;
+                    continue;
+                }
+
+                break;
+            }
+        }
+
+        Expect(
+            tokens,
+            ref index,
+            AssemblyTokenKind.RightParen,
+            lineNumber,
+            "函数类型需要 ')'。");
+        Expect(
+            tokens,
+            ref index,
+            AssemblyTokenKind.Arrow,
+            lineNumber,
+            "函数类型需要 '->'。");
+
+        TypeRef returnType = ParseType(
+            tokens,
+            ref index,
+            lineNumber,
+            allowVoid: true,
+            context + "函数返回",
+            "函数类型需要返回类型。");
+
+        try
+        {
+            return TypeRef.FunctionTypeOf(
+                parameterTypes,
+                returnType);
+        }
+        catch (ArgumentException exception)
+        {
+            throw Error(
+                lineNumber,
+                start.Column,
+                "无效的函数类型：" + exception.Message);
+        }
     }
 
     private AssemblyToken Expect(

@@ -48,6 +48,10 @@ public sealed class ExamplesTests
         (
             "type_values.ml",
             "[i32; 2]\ntrue\nf64\n40\ntype\n30\n"
+        ),
+        (
+            "functions.ml",
+            "5\n4.0\n5\n14\n9\n9\nfn(i32, i32) -> i32\n"
         )
     ];
 

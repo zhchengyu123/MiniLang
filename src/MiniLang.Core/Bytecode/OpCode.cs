@@ -151,5 +151,14 @@ public enum OpCode : byte
     /// 创建重复元素的固定长度数组；操作数：元素标量类型编码、固定长度。
     /// 栈顶为元素值。
     /// </summary>
-    ArrayRepeatFixed = 0x2C
+    ArrayRepeatFixed = 0x2C,
+
+    /// <summary>压入用户函数引用；操作数：函数索引。</summary>
+    FunctionRef = 0x2D,
+
+    /// <summary>压入内置函数引用；操作数：内置函数 ID。</summary>
+    BuiltinRef = 0x2E,
+
+    /// <summary>通过函数值调用；操作数：实参数量。</summary>
+    CallIndirect = 0x2F
 }

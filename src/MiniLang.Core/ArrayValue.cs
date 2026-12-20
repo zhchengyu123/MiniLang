@@ -158,6 +158,9 @@ public sealed class ArrayValue
             case TypeKind.Type:
                 return Value.FromType(TypeRef.Void);
 
+            case TypeKind.Function:
+                return Value.FromFunction(FunctionValue.Null(type));
+
             case TypeKind.Array:
                 return Value.FromArray(new ArrayValue(type));
 

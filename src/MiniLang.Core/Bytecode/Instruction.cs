@@ -15,6 +15,9 @@ namespace MiniLang.Core.Bytecode;
 /// - array_repeat：元素标量类型编码；
 /// - array_new_fixed：元素标量类型编码、固定长度；
 /// - array_repeat_fixed：元素标量类型编码、固定长度；
+/// - function_ref：函数索引；
+/// - builtin_ref：内置函数 ID；
+/// - call_indirect：实参数量；
 /// - 其余指令：没有操作数，两个字段必须为 0。
 /// </summary>
 public readonly record struct Instruction(

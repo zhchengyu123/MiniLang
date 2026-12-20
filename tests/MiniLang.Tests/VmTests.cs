@@ -1347,6 +1347,143 @@ public sealed class VmTests
         Assert.Equal("2\n5\n4\n6\ntrue\n7\n120\n", Run(source));
     }
 
+    [Fact]
+    public void Vm_FirstClassFunctionsNamedAnonymousAndBuiltin()
+    {
+        const string source = """
+            var globalValue = 10;
+            fn add(a: i32, b: i32) -> i32 {
+                return a + b;
+            }
+            fn apply(operation: fn(i32) -> i32, value: i32) -> i32 {
+                return operation(value);
+            }
+            fn choose(flag: bool) -> fn(i32) -> i32 {
+                if (flag) {
+                    return fn (x: i32) -> i32 {
+                        return x + globalValue;
+                    };
+                }
+                return fn (x: i32) {
+                    return x - 1;
+                };
+            }
+            fn getOperation() -> fn(i32, i32) -> i32 {
+                return add;
+            }
+            fn square(value: i32) {
+                return value * value;
+            }
+            var named: fn(i32, i32) -> i32 = add;
+            var alias: typeof(named) = named;
+            var inferred = add;
+            var anonymous = fn (a: i32, b: i32) -> i32 {
+                return a * b;
+            };
+            var increments = choose(true);
+            var decrements = choose(false);
+            var returned = getOperation();
+            var squared = square;
+            var root = sqrt;
+            var printer: fn(i32) -> void = print;
+            print(named(2, 3));
+            print(alias(3, 4));
+            print(inferred(4, 5));
+            print(anonymous(6, 7));
+            print(apply(increments, 5));
+            print(decrements(5));
+            print(returned(6, 7));
+            print(squared(5));
+            print(root(4.0real));
+            printer(9);
+            print(named == add);
+            print(typeof(named));
+            """;
+
+        Assert.Equal(
+            "5\n7\n9\n42\n15\n4\n13\n25\n2.0\n9\ntrue\n" +
+            "fn(i32, i32) -> i32\n",
+            Run(source));
+    }
+
+    [Fact]
+    public void Vm_BuiltinFunctionValuesDisambiguateByFunctionType()
+    {
+        const string source = """
+            var absInt: fn(int) -> int = abs;
+            var absReal: fn(real) -> real = abs;
+            var toText: fn(f64) -> string = toString;
+            var p: fn(i32) -> void = print;
+            fn apply(operation: fn(i32) -> void, value: i32) {
+                operation(value);
+            }
+            print(absInt(-5int));
+            print(absReal(-2.5real));
+            print(toText(1.5));
+            p(7);
+            apply(print, 8);
+            """;
+
+        Assert.Equal("5\n2.5\n1.5\n7\n8\n", Run(source));
+    }
+
+    [Fact]
+    public void Vm_UserFunctionOverloadsResolveByArgumentTypes()
+    {
+        const string source = """
+            fn add(a: i32, b: i32) -> i32 {
+                return a + b;
+            }
+            fn add(a: i64, b: i64) -> i64 {
+                return a + b;
+            }
+            fn add(a: f64, b: f64) -> f64 {
+                return a + b;
+            }
+            fn choose(value: int) -> i32 {
+                return 1;
+            }
+            fn choose(value: real) -> real {
+                return 2.0real;
+            }
+            fn apply(
+                operation: fn(i32, i32) -> i32,
+                a: i32,
+                b: i32) -> i32 {
+                return operation(a, b);
+            }
+            var operation: fn(i64, i64) -> i64 = add;
+            print(add(1, 2));
+            print(add(3i64, 4i64));
+            print(add(1.5, 2.5));
+            print(choose(1int));
+            print(choose(2.0real));
+            print(operation(7i64, 8i64));
+            print(apply(add, 9, 10));
+            """;
+
+        Assert.Equal(
+            "3\n7\n4.0\n1\n2.0\n15\n19\n",
+            Run(source));
+    }
+
+    [Fact]
+    public void Vm_OverloadedFunctionsSupportForwardCalls()
+    {
+        const string source = """
+            print(add(1, 2));
+            print(add(1.5, 2.5));
+            fn add(a: i32, b: i32) -> i32 {
+                return a + b;
+            }
+            fn add(a: f64, b: f64) -> f64 {
+                return a + b;
+            }
+            """;
+
+        Assert.Equal("3\n4.0\n", Run(source));
+    }
+
     private static BytecodeModule Compile(
         string source,
         bool includeDebugInfo = false,

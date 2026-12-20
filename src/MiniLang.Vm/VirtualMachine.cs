@@ -385,6 +385,18 @@ public sealed class VirtualMachine
                 ExecuteBuiltinCall(frame, instruction);
                 break;
 
+            case OpCode.FunctionRef:
+                ExecuteFunctionRef(instruction);
+                break;
+
+            case OpCode.BuiltinRef:
+                ExecuteBuiltinRef(instruction);
+                break;
+
+            case OpCode.CallIndirect:
+                ExecuteCallIndirect(frame, instruction);
+                break;
+
             case OpCode.Return:
                 ExecuteReturn(frame, returnVoid: false);
                 break;
@@ -829,6 +841,8 @@ public sealed class VirtualMachine
                 right.AsString(),
                 StringComparison.Ordinal),
             TypeKind.Type => left.AsType() == right.AsType(),
+            TypeKind.Function => left.AsFunction().Equals(
+                right.AsFunction()),
             _ => throw RuntimeError(
                 "相等比较不支持类型 " + TypeName(left.Type) + "。")
         };
@@ -1729,7 +1743,13 @@ public sealed class VirtualMachine
         }
 
         Value[] arguments = PopArguments(frame, argumentCount);
+        InvokeBuiltin(builtin, arguments);
+    }
 
+    private void InvokeBuiltin(
+        BuiltinDescriptor builtin,
+        Value[] arguments)
+    {
         for (int index = 0; index < arguments.Length; index++)
         {
             TypeRef expectedType = builtin.ParameterTypes[index];
@@ -1760,6 +1780,157 @@ public sealed class VirtualMachine
         {
             throw new InvalidOperationException(
                 "内置函数缺少返回值。");
+        }
+    }
+
+    private void ExecuteFunctionRef(Instruction instruction)
+    {
+        int functionId = instruction.Operand1;
+
+        if (functionId < 0 ||
+            functionId >= _module.Functions.Count)
+        {
+            throw RuntimeError("function_ref 的函数索引超出范围。");
+        }
+
+        FunctionInfo function = _module.Functions[functionId];
+        TypeRef functionType = TypeRef.FunctionTypeOf(
+            function.ParameterTypes,
+            function.ReturnType);
+        Push(Value.FromFunction(FunctionValue.UserFunction(
+            functionId,
+            functionType)));
+    }
+
+    private void ExecuteBuiltinRef(Instruction instruction)
+    {
+        int builtinId = instruction.Operand1;
+
+        if (!BuiltinCatalog.TryGetById(
+                (BuiltinId)builtinId,
+                out BuiltinDescriptor builtin))
+        {
+            throw RuntimeError(
+                "builtin_ref 使用了未知的内置函数 ID " +
+                builtinId + "。");
+        }
+
+        TypeRef functionType = TypeRef.FunctionTypeOf(
+            builtin.ParameterTypes,
+            builtin.ReturnType);
+        Push(Value.FromFunction(FunctionValue.Builtin(
+            builtinId,
+            functionType)));
+    }
+
+    private void ExecuteCallIndirect(
+        CallFrame frame,
+        Instruction instruction)
+    {
+        int argumentCount = instruction.Operand1;
+        EnsureStack(frame, argumentCount + 1);
+        Value[] arguments = PopArguments(frame, argumentCount);
+        Value functionValue = Pop(frame);
+
+        if (!functionValue.IsFunction)
+        {
+            throw RuntimeError(
+                "call_indirect 需要一个函数值，实际为 " +
+                TypeName(functionValue.Type) + "。");
+        }
+
+        FunctionValue functionReference =
+            functionValue.AsFunction();
+
+        if (functionReference.IsNull)
+        {
+            throw RuntimeError("不能调用空的函数值。");
+        }
+
+        FunctionTypeInfo functionType =
+            functionValue.Type.FunctionType ??
+            throw RuntimeError("函数值缺少函数类型信息。");
+
+        if (functionType.ParameterTypes.Count != argumentCount)
+        {
+            throw RuntimeError(
+                "间接调用需要 " +
+                functionType.ParameterTypes.Count +
+                " 个参数，但提供了 " + argumentCount + " 个。");
+        }
+
+        switch (functionReference.Kind)
+        {
+            case FunctionValueKind.UserFunction:
+            {
+                int functionId = functionReference.Id;
+
+                if (functionId < 0 ||
+                    functionId >= _module.Functions.Count)
+                {
+                    throw RuntimeError(
+                        "函数值的用户函数索引超出范围。");
+                }
+
+                FunctionInfo callee =
+                    _module.Functions[functionId];
+                TypeRef expectedType = TypeRef.FunctionTypeOf(
+                    callee.ParameterTypes,
+                    callee.ReturnType);
+
+                if (functionValue.Type != expectedType)
+                {
+                    throw RuntimeError(
+                        "函数值的类型与目标函数 '" +
+                        callee.Name + "' 不一致。");
+                }
+
+                if (_options.MaxCallDepth is int maxCallDepth &&
+                    _frames.Count >= maxCallDepth)
+                {
+                    throw RuntimeError(
+                        "调用函数 '" + callee.Name +
+                        "' 时超过最大调用深度 " +
+                        maxCallDepth + "。");
+                }
+
+                int stackBase = _stack.Count;
+                CallFrame calleeFrame = CreateFrame(
+                    functionId,
+                    arguments,
+                    stackBase);
+                _frames.Add(calleeFrame);
+                break;
+            }
+
+            case FunctionValueKind.Builtin:
+            {
+                if (!BuiltinCatalog.TryGetById(
+                        (BuiltinId)functionReference.Id,
+                        out BuiltinDescriptor builtin))
+                {
+                    throw RuntimeError(
+                        "函数值引用了未知的内置函数 ID " +
+                        functionReference.Id + "。");
+                }
+
+                TypeRef expectedType = TypeRef.FunctionTypeOf(
+                    builtin.ParameterTypes,
+                    builtin.ReturnType);
+
+                if (functionValue.Type != expectedType)
+                {
+                    throw RuntimeError(
+                        "函数值的类型与内置函数 '" +
+                        builtin.Symbol + "' 不一致。");
+                }
+
+                InvokeBuiltin(builtin, arguments);
+                break;
+            }
+
+            default:
+                throw RuntimeError("函数值种类无效。");
         }
     }
 
