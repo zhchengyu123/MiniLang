@@ -1,5 +1,7 @@
 # MiniLang v2
 
+[![MiniLang CI](https://github.com/zhchengyu123/MiniLang/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/zhchengyu123/MiniLang/actions/workflows/ci.yml)
+
 MiniLang 是一个用于教学的 C# / .NET 10 编程语言与工具链项目，包含任意精度
 数值库、源语言编译器、栈式虚拟机、`.mlasm` 汇编器/反汇编器和完整命令行
 工具。
@@ -67,11 +69,23 @@ dotnet run --project src/MiniLang.Cli -- asm examples/countdown.mlasm -o countdo
 dotnet run --project src/MiniLang.Cli -- exec countdown.mlbc
 ```
 
+## 持续集成
+
+仓库使用 GitHub Actions 工作流
+[.github/workflows/ci.yml](.github/workflows/ci.yml)。在 `main` 分支推送、
+提交 Pull Request 或手动触发时，它会在 Ubuntu 上安装 .NET 10 SDK 并执行
+Release 构建和完整测试。
+
+本仓库当前是公开仓库，可使用 GitHub 提供的免费标准运行器；如果仓库改为
+私有，计费方式以 GitHub 当前规则为准。
+
 ## 工程结构
 
 ```text
 MiniLang.slnx
 Directory.Build.props
+.github/
+  workflows/ci.yml          GitHub Actions CI 工作流
 src/
   MiniLang.Numerics/       任意精度十进制浮点数（real）数值库
   MiniLang.Core/           类型、值、字节码模块、常量池、序列化、校验、内置函数目录
