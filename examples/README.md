@@ -16,6 +16,7 @@ dotnet run --project src/MiniLang.Cli -- run examples/numbers.ml
 dotnet run --project src/MiniLang.Cli -- run examples/control.ml
 dotnet run --project src/MiniLang.Cli -- run examples/fixed_types.ml
 dotnet run --project src/MiniLang.Cli -- run examples/arrays.ml
+dotnet run --project src/MiniLang.Cli -- run examples/fixed_arrays.ml
 ```
 
 `hello.ml` 输出：
@@ -43,6 +44,9 @@ true
 2
 7
 ```
+
+`numbers.ml` 使用 `int`/`real` 字面量后缀，演示任意精度类型；不带后缀的
+整数和浮点字面量默认分别是 `i32` 和 `f64`。
 
 `control.ml` 输出：
 
@@ -80,6 +84,19 @@ true
 2
 true
 3
+```
+
+`fixed_arrays.ml` 输出：
+
+```text
+3
+20
+25
+true
+2
+2
+7
+0
 ```
 
 汇编示例：

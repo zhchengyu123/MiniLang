@@ -277,7 +277,7 @@ public sealed class AssemblerDisassemblerTests
     {
         const string source =
             """
-            fn add(a: int, b: int) -> int {
+            fn add(a: i32, b: i32) -> i32 {
                 return a + b;
             }
             var g = add(1, 2);
@@ -296,7 +296,7 @@ public sealed class AssemblerDisassemblerTests
             BytecodeSerializer.Serialize(reassembled));
         Assert.Contains(".func $script() -> void", text);
         Assert.Contains(
-            ".func add(a: int, b: int) -> int",
+            ".func add(a: i32, b: i32) -> i32",
             text);
         Assert.Contains(".file 0 \"roundtrip.ml\"", text);
         Assert.Equal("3\n", Execute(compiled));
@@ -766,6 +766,73 @@ public sealed class AssemblerDisassemblerTests
     }
 
     [Fact]
+    public void Assembler_FixedArrayTypesAndOpcodesRoundTrip()
+    {
+        string source = Text(
+            ".precision 50",
+            ".entry main",
+            ".const one: i32 = 1",
+            ".const two: i32 = 2",
+            ".global values: [i32; 2]",
+            ".func main() -> void",
+            "    .local local: [i32; 2]",
+            "    push one",
+            "    push two",
+            "    array_new_fixed i32, 2",
+            "    store_local local",
+            "    load_local local",
+            "    push one",
+            "    array_get",
+            "    call_builtin print_i32, 1",
+            "    load_local local",
+            "    array_len",
+            "    call_builtin print_int, 1",
+            "    load_local local",
+            "    push two",
+            "    array_contains",
+            "    call_builtin print_bool, 1",
+            "    push one",
+            "    array_repeat_fixed i32, 2",
+            "    array_len",
+            "    call_builtin print_int, 1",
+            "    load_local local",
+            "    init_global values",
+            "    return_void",
+            ".endfunc",
+            ".func echo(values: [i32; 2]) -> [i32; 2]",
+            "    load_local values",
+            "    return",
+            ".endfunc");
+        BytecodeModule module = Assemble(source);
+        TypeRef fixedType =
+            TypeRef.FixedArrayOf(TypeRef.I32, 2);
+
+        Assert.Equal(fixedType, module.Globals[0].Type);
+        Assert.Equal(
+            fixedType,
+            module.Functions[0].LocalTypes[0]);
+        Assert.Equal(
+            fixedType,
+            module.Functions[1].ParameterTypes[0]);
+        Assert.Equal(
+            fixedType,
+            module.Functions[1].ReturnType);
+        Assert.Equal("2\n2\ntrue\n2\n", Execute(module));
+
+        string disassembly = Disassemble(module);
+        Assert.Contains(".global values: [i32; 2]", disassembly);
+        Assert.Contains("array_new_fixed i32, 2", disassembly);
+        Assert.Contains("array_repeat_fixed i32, 2", disassembly);
+
+        BytecodeModule reassembled = Assemble(disassembly);
+
+        Assert.Equal(
+            BytecodeSerializer.Serialize(module),
+            BytecodeSerializer.Serialize(reassembled));
+        Assert.Equal("2\n2\ntrue\n2\n", Execute(reassembled));
+    }
+
+    [Fact]
     public void Assembler_RejectsInvalidArrayText()
     {
         string[][] invalidSources =
@@ -812,6 +879,42 @@ public sealed class AssemblerDisassemblerTests
                 ".entry main",
                 ".func main() -> void",
                 "    array_new i32, -1",
+                "    return_void",
+                ".endfunc"
+            },
+            new[]
+            {
+                ".precision 50",
+                ".entry main",
+                ".const values: [i32; 2] = 1",
+                ".func main() -> void",
+                "    return_void",
+                ".endfunc"
+            },
+            new[]
+            {
+                ".precision 50",
+                ".entry main",
+                ".global values: [[i32; 2]; 3]",
+                ".func main() -> void",
+                "    return_void",
+                ".endfunc"
+            },
+            new[]
+            {
+                ".precision 50",
+                ".entry main",
+                ".func main() -> void",
+                "    array_new_fixed void, 0",
+                "    return_void",
+                ".endfunc"
+            },
+            new[]
+            {
+                ".precision 50",
+                ".entry main",
+                ".func main() -> void",
+                "    array_repeat_fixed i32, -1",
                 "    return_void",
                 ".endfunc"
             }

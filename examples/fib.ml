@@ -1,5 +1,5 @@
 // 递归函数需要显式声明返回类型。
-fn fib(n: int) -> int {
+fn fib(n: i32) -> i32 {
     if (n < 2) {
         return n;
     }

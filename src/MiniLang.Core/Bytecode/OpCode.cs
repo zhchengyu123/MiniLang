@@ -139,5 +139,17 @@ public enum OpCode : byte
     ArrayContains = 0x29,
 
     /// <summary>查找元素在数组中的第一个下标，不存在时返回 -1。</summary>
-    ArrayIndexOf = 0x2A
+    ArrayIndexOf = 0x2A,
+
+    /// <summary>
+    /// 创建固定长度数组；操作数：元素标量类型编码、固定长度。
+    /// 操作数栈顶的 length 个值按顺序成为数组元素。
+    /// </summary>
+    ArrayNewFixed = 0x2B,
+
+    /// <summary>
+    /// 创建重复元素的固定长度数组；操作数：元素标量类型编码、固定长度。
+    /// 栈顶为元素值。
+    /// </summary>
+    ArrayRepeatFixed = 0x2C
 }

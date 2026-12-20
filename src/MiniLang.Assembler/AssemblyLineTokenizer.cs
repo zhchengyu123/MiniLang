@@ -16,6 +16,7 @@ internal static class AssemblyLineTokenizer
     {
         var tokens = new List<AssemblyToken>();
         int position = 0;
+        int bracketDepth = 0;
 
         while (position < line.Length)
         {
@@ -27,12 +28,22 @@ internal static class AssemblyLineTokenizer
                 continue;
             }
 
+            int column = position + 1;
+
             if (current == ';')
             {
-                break;
-            }
+                if (bracketDepth == 0)
+                {
+                    break;
+                }
 
-            int column = position + 1;
+                tokens.Add(new AssemblyToken(
+                    AssemblyTokenKind.Semicolon,
+                    ";",
+                    column));
+                position++;
+                continue;
+            }
 
             if (current == '(')
             {
@@ -60,6 +71,7 @@ internal static class AssemblyLineTokenizer
                     AssemblyTokenKind.LeftBracket,
                     "[",
                     column));
+                bracketDepth++;
                 position++;
                 continue;
             }
@@ -70,6 +82,10 @@ internal static class AssemblyLineTokenizer
                     AssemblyTokenKind.RightBracket,
                     "]",
                     column));
+                if (bracketDepth > 0)
+                {
+                    bracketDepth--;
+                }
                 position++;
                 continue;
             }

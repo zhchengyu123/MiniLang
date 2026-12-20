@@ -34,12 +34,16 @@ minilang 命令行工具。
 - **固定宽度数值类型**：支持 `i8`..`i128`、`u8`..`u128`、`f32`、`f64`
   和 Unicode 标量 `char`，包含类型后缀字面量、显式转换、范围检查和
   字节码/汇编往返。
+- **默认数值字面量**：不带后缀的整数是 `i32`，浮点数是 `f64`；需要
+  `int`、`real` 或其他宽度时使用对应后缀（如 `42int`、`1.5real`）。
+  内置数学函数仍只提供 `int`/`real` 重载，调用时请选择对应类型。
 - **MiniLang.Vm**：执行字节码，支持显式调用帧、运行时类型/栈检查、
   全局/局部初始化检查、逐指令跟踪，以及最大执行步数、调用帧数和
   操作数栈大小限制；运行时错误会附带调用栈。
-- **数组**：支持一维可变长度数组 `T[]`、字面量、下标读写、引用语义、
-  运行时边界检查，以及 `len`/`push`/`pop`/`insert`/`remove`/`clear`/
-  `isEmpty`/`contains`/`indexOf`；单个数组长度受 VM 限制。
+- **数组**：支持一维可变长度数组 `T[]` 和固定长度数组 `[T; N]`、字面量、
+  下标读写、引用语义、运行时边界检查，以及 `len`/`push`/`pop`/`insert`/
+  `remove`/`clear`/`isEmpty`/`contains`/`indexOf`；固定长度数组的长度属于
+  类型并受编译期约束；单个数组长度受 VM 限制。
 - **MiniLang.Core**：共享类型、值、字节码模块、常量池、模块校验、
   `.mlbc` 序列化和内置函数目录。
 - **MiniLang.Assembler / Disassembler**：`.mlasm` 两遍汇编和规范文本
@@ -63,6 +67,7 @@ dotnet run --project src/MiniLang.Cli -- run examples/hello.ml
 dotnet run --project src/MiniLang.Cli -- run examples/fib.ml
 dotnet run --project src/MiniLang.Cli -- run examples/fixed_types.ml
 dotnet run --project src/MiniLang.Cli -- run examples/arrays.ml
+dotnet run --project src/MiniLang.Cli -- run examples/fixed_arrays.ml
 dotnet run --project src/MiniLang.Cli -- compile examples/numbers.ml -o numbers.mlbc
 dotnet run --project src/MiniLang.Cli -- exec numbers.mlbc
 dotnet run --project src/MiniLang.Cli -- disasm numbers.mlbc
@@ -160,6 +165,7 @@ minilang help
 - `.ml` 示例编译为 `.mlbc` 后由 VM 执行；
 - `Compiler → .mlbc → Disassembler → Assembler → VM` 往返；
 - 往返前后的模块字节、程序输出和运行时错误位置一致；
+- 默认数值字面量、可变长度数组和固定长度数组的编译期/运行时约束；
 - `.mlasm` 的规范文本往返、BOM、注释、调试位置和错误定位。
 
 ## 当前状态
@@ -175,8 +181,8 @@ minilang help
 - [x] 后续扩展：一次性 `eval`、运行时调用栈、固定宽度整数、`f32`/`f64`
   和 `char`。
 - [x] 后续扩展：结构类型表示与可变长度数组 `T[]`（第一版数组函数）。
+- [x] 后续扩展：默认数值字面量 `i32`/`f64` 与固定长度数组 `[T; N]`。
 
-当前已定稿范围包含一维可变长度数组；固定长度数组 `[T; N]`、嵌套数组/
-二维数组、结构体、类、闭包、模块/导入系统、异常处理、泛型、用户定义
-运算符和交互式 REPL 尚未加入。`eval` 目前是一次性命令行入口，不保留
-会话状态。
+当前已定稿范围包含一维可变长度数组和固定长度数组；嵌套数组/二维数组、
+结构体、类、闭包、模块/导入系统、异常处理、泛型、用户定义运算符和
+交互式 REPL 尚未加入。`eval` 目前是一次性命令行入口，不保留会话状态。

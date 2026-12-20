@@ -374,6 +374,8 @@ public static class ModuleValidator
 
             case OpCode.ArrayNew:
             case OpCode.ArrayRepeat:
+            case OpCode.ArrayNewFixed:
+            case OpCode.ArrayRepeatFixed:
                 if (!TypeRefInfo.TryGetScalarType(
                         instruction.Operand1,
                         out TypeRef elementType) ||

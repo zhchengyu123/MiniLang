@@ -91,10 +91,14 @@ public sealed class CompilerTests
         FunctionInfo entry = module.Functions[0];
 
         Assert.Equal(
-            new[] { Value.FromInt(40), Value.FromInt(2) },
+            new[]
+            {
+                Value.FromFixedInteger(TypeRef.I32, 40),
+                Value.FromFixedInteger(TypeRef.I32, 2)
+            },
             module.Constants.ToArray());
         Assert.Equal(
-            new[] { new GlobalInfo("x", TypeRef.Int) },
+            new[] { new GlobalInfo("x", TypeRef.I32) },
             module.Globals.ToArray());
         AssertInstructions(
             entry,
@@ -105,7 +109,7 @@ public sealed class CompilerTests
             new Instruction(OpCode.LoadGlobal, 0),
             new Instruction(
                 OpCode.CallBuiltin,
-                (int)BuiltinId.PrintInt,
+                (int)BuiltinId.PrintI32,
                 1),
             new Instruction(OpCode.ReturnVoid));
     }
@@ -114,7 +118,7 @@ public sealed class CompilerTests
     public void Compile_LocalShadowing_GeneratesUniqueSlotNames()
     {
         const string source = """
-            fn f() -> int {
+            fn f() -> i32 {
                 var x = 1;
                 {
                     var x = x + 1;
@@ -130,7 +134,7 @@ public sealed class CompilerTests
             new[] { "x", "x$1" },
             function.LocalNames.ToArray());
         Assert.Equal(
-            new[] { TypeRef.Int, TypeRef.Int },
+            new[] { TypeRef.I32, TypeRef.I32 },
             function.LocalTypes.ToArray());
         AssertInstructions(
             function,
@@ -162,10 +166,10 @@ public sealed class CompilerTests
         FunctionInfo entry = module.Functions[0];
 
         Assert.Equal(
-            new[] { new GlobalInfo("x", TypeRef.Int) },
+            new[] { new GlobalInfo("x", TypeRef.I32) },
             module.Globals.ToArray());
         Assert.Equal(new[] { "x" }, entry.LocalNames.ToArray());
-        Assert.Equal(new[] { TypeRef.Int }, entry.LocalTypes.ToArray());
+        Assert.Equal(new[] { TypeRef.I32 }, entry.LocalTypes.ToArray());
         AssertInstructions(
             entry,
             new Instruction(OpCode.Push, 0),
@@ -175,12 +179,12 @@ public sealed class CompilerTests
             new Instruction(OpCode.LoadLocal, 0),
             new Instruction(
                 OpCode.CallBuiltin,
-                (int)BuiltinId.PrintInt,
+                (int)BuiltinId.PrintI32,
                 1),
             new Instruction(OpCode.LoadGlobal, 0),
             new Instruction(
                 OpCode.CallBuiltin,
-                (int)BuiltinId.PrintInt,
+                (int)BuiltinId.PrintI32,
                 1),
             new Instruction(OpCode.ReturnVoid));
     }
@@ -189,10 +193,10 @@ public sealed class CompilerTests
     public void Compile_ExplicitFunctionForwardCallAndRecursion()
     {
         const string source = """
-            fn main() -> int {
+            fn main() -> i32 {
                 return fact(5);
             }
-            fn fact(n: int) -> int {
+            fn fact(n: i32) -> i32 {
                 if (n <= 1) {
                     return 1;
                 }
@@ -210,14 +214,14 @@ public sealed class CompilerTests
             new[] { "$script", "main", "fact" },
             module.Functions.Select(function => function.Name).ToArray());
         Assert.Equal(new[] { "n" }, fact.ParameterNames.ToArray());
-        Assert.Equal(new[] { TypeRef.Int }, fact.ParameterTypes.ToArray());
+        Assert.Equal(new[] { TypeRef.I32 }, fact.ParameterTypes.ToArray());
         Assert.Contains(new Instruction(OpCode.Call, 2, 1), main.Instructions);
         Assert.Contains(new Instruction(OpCode.Call, 2, 1), fact.Instructions);
         Assert.Contains(new Instruction(OpCode.Call, 1, 0), entry.Instructions);
         Assert.Contains(
             new Instruction(
                 OpCode.CallBuiltin,
-                (int)BuiltinId.PrintInt,
+                (int)BuiltinId.PrintI32,
                 1),
             entry.Instructions);
     }
@@ -228,9 +232,9 @@ public sealed class CompilerTests
         const string source = """
             fn f(c: bool) {
                 if (c) {
-                    return 1;
+                    return 1int;
                 } else {
-                    return 2.5;
+                    return 2.5real;
                 }
             }
             print(f(true));
@@ -290,7 +294,7 @@ public sealed class CompilerTests
             fn f(x: real) -> real {
                 return x;
             }
-            print(f(1));
+            print(f(1int));
             """;
 
         BytecodeModule module = Compile(source);
@@ -322,7 +326,11 @@ public sealed class CompilerTests
         BytecodeModule module = Compile(source);
 
         Assert.Equal(
-            new[] { Value.FromInt(2), Value.FromInt(3) },
+            new[]
+            {
+                Value.FromFixedInteger(TypeRef.I32, 2),
+                Value.FromFixedInteger(TypeRef.I32, 3)
+            },
             module.Constants.ToArray());
         AssertInstructions(
             module.Functions[0],
@@ -344,10 +352,10 @@ public sealed class CompilerTests
     public void Compile_BuiltinOverloadsAndImplicitConversion()
     {
         const string source = """
-            var a = sqrt(1);
-            var b = abs(-1);
-            var c = abs(-1.0);
-            var d = toString(1 == 1);
+            var a = sqrt(1int);
+            var b = abs(-1int);
+            var c = abs(-1.0real);
+            var d = toString(1int == 1int);
             """;
 
         BytecodeModule module = Compile(source);
@@ -359,6 +367,7 @@ public sealed class CompilerTests
             new[]
             {
                 Value.FromInt(1),
+                Value.FromInt(-1),
                 Value.FromReal(BigReal.Parse("1.0", RealContext.Default))
             },
             module.Constants.ToArray());
@@ -371,14 +380,13 @@ public sealed class CompilerTests
                 (int)BuiltinId.SqrtReal,
                 1),
             new Instruction(OpCode.InitGlobal, 0),
-            new Instruction(OpCode.Push, 0),
-            new Instruction(OpCode.Neg),
+            new Instruction(OpCode.Push, 1),
             new Instruction(
                 OpCode.CallBuiltin,
                 (int)BuiltinId.AbsInt,
                 1),
             new Instruction(OpCode.InitGlobal, 1),
-            new Instruction(OpCode.Push, 1),
+            new Instruction(OpCode.Push, 2),
             new Instruction(OpCode.Neg),
             new Instruction(
                 OpCode.CallBuiltin,
@@ -410,13 +418,25 @@ public sealed class CompilerTests
         AssertInstructions(
             module.Functions[0],
             new Instruction(OpCode.Push, 0),
-            new Instruction(OpCode.CallBuiltin, 0, 1),
+            new Instruction(
+                OpCode.CallBuiltin,
+                (int)BuiltinId.PrintI32,
+                1),
             new Instruction(OpCode.Push, 1),
-            new Instruction(OpCode.CallBuiltin, 1, 1),
+            new Instruction(
+                OpCode.CallBuiltin,
+                (int)BuiltinId.PrintF64,
+                1),
             new Instruction(OpCode.Push, 2),
-            new Instruction(OpCode.CallBuiltin, 2, 1),
+            new Instruction(
+                OpCode.CallBuiltin,
+                (int)BuiltinId.PrintBool,
+                1),
             new Instruction(OpCode.Push, 3),
-            new Instruction(OpCode.CallBuiltin, 3, 1),
+            new Instruction(
+                OpCode.CallBuiltin,
+                (int)BuiltinId.PrintString,
+                1),
             new Instruction(OpCode.ReturnVoid));
     }
 
@@ -438,17 +458,17 @@ public sealed class CompilerTests
         FunctionInfo entry = module.Functions[0];
 
         Assert.Equal(
-            new[] { new GlobalInfo("sum", TypeRef.Int) },
+            new[] { new GlobalInfo("sum", TypeRef.I32) },
             module.Globals.ToArray());
         Assert.Equal(new[] { "i" }, entry.LocalNames.ToArray());
-        Assert.Equal(new[] { TypeRef.Int }, entry.LocalTypes.ToArray());
+        Assert.Equal(new[] { TypeRef.I32 }, entry.LocalTypes.ToArray());
         Assert.Contains(new Instruction(OpCode.StoreLocal, 0), entry.Instructions);
         Assert.Contains(new Instruction(OpCode.LoadLocal, 0), entry.Instructions);
         Assert.Contains(new Instruction(OpCode.StoreGlobal, 0), entry.Instructions);
         Assert.Contains(
             new Instruction(
                 OpCode.CallBuiltin,
-                (int)BuiltinId.PrintInt,
+                (int)BuiltinId.PrintI32,
                 1),
             entry.Instructions);
     }
@@ -474,7 +494,7 @@ public sealed class CompilerTests
     public void Compile_ParameterCanBeReassigned()
     {
         const string source = """
-            fn f(x: int) -> int {
+            fn f(x: i32) -> i32 {
                 x = x + 1;
                 return x;
             }
@@ -494,14 +514,14 @@ public sealed class CompilerTests
         const string source = """
             var a = (1 + 2) * 3;
             var b = !(true && false) || true;
-            var c = 1 < 2.0;
+            var c = 1int < 2.0real;
             """;
 
         BytecodeModule module = Compile(source);
         FunctionInfo entry = module.Functions[0];
 
         Assert.Equal(
-            new[] { TypeRef.Int, TypeRef.Bool, TypeRef.Bool },
+            new[] { TypeRef.I32, TypeRef.Bool, TypeRef.Bool },
             module.Globals.Select(global => global.Type).ToArray());
         Assert.True(entry.Instructions.Any(
             instruction => instruction.Code == OpCode.JumpIfFalse));
@@ -515,7 +535,7 @@ public sealed class CompilerTests
     public void Compile_NestedBlockShadowsParameter()
     {
         const string source = """
-            fn f(x: int) -> int {
+            fn f(x: i32) -> i32 {
                 {
                     var x = 2;
                     return x;
@@ -534,11 +554,11 @@ public sealed class CompilerTests
     public void Compile_AdditionalBuiltinsAndScientificRealLiteral()
     {
         const string source = """
-            var a = floor(1.5);
-            var b = ceil(1.2);
-            var c = toInt(2.9);
-            var d = toReal(3);
-            var e = 1e3;
+            var a = floor(1.5real);
+            var b = ceil(1.2real);
+            var c = toInt(2.9real);
+            var d = toReal(3int);
+            var e = 1e3real;
             """;
 
         BytecodeModule module = Compile(source);
@@ -631,7 +651,7 @@ public sealed class CompilerTests
     public void Compile_DebugInfo_IsConsistentWithFunctionsAndInstructions()
     {
         const string source = """
-            fn f() -> int {
+            fn f() -> i32 {
                 return 1;
             }
             print(f());
@@ -673,27 +693,27 @@ public sealed class CompilerTests
     public void Compile_PrecisionAndBigInteger()
     {
         BytecodeModule rounded = Compile(
-            "var x = 1.2345;",
+            "var x = 1.2345real;",
             precision: 3);
         Assert.Equal(3, rounded.Precision);
         Assert.Equal(
             "1.23",
             rounded.Constants.Single().AsReal().ToString());
 
-        BytecodeModule exact = Compile("var x = 1.2345;");
+        BytecodeModule exact = Compile("var x = 1.2345real;");
         Assert.Equal(
             "1.2345",
             exact.Constants.Single().AsReal().ToString());
 
         const string bigIntegerSource =
-            "var x = 123456789012345678901234567890;";
+            "var x = 123456789012345678901234567890int;";
         BytecodeModule bigInteger = Compile(bigIntegerSource);
         Assert.Equal(
             BigInteger.Parse("123456789012345678901234567890"),
             bigInteger.Constants.Single().AsInt());
 
         CompileException tooLarge = CompileError(
-            "var x = 1e999999999999999999999999999999;");
+            "var x = 1e999999999999999999999999999999real;");
         Assert.Contains("超出", tooLarge.ErrorMessage);
 
         Assert.Throws<ArgumentOutOfRangeException>(
@@ -713,7 +733,7 @@ public sealed class CompilerTests
 
         BytecodeModule module = Compile(source);
         Assert.Equal("变量", module.Globals.Single().Name);
-        Assert.Equal(TypeRef.Int, module.Globals.Single().Type);
+        Assert.Equal(TypeRef.I32, module.Globals.Single().Type);
 
         string stringSource = "print(\"A\\n\\u4F60\");";
         BytecodeModule stringModule = Compile(stringSource);
@@ -810,7 +830,7 @@ public sealed class CompilerTests
     {
         const string source = """
             var f = 1;
-            fn f() -> int {
+            fn f() -> i32 {
                 return 2;
             }
             var y = f();
@@ -834,10 +854,10 @@ public sealed class CompilerTests
     {
         string[] validSources =
         [
-            "fn f() -> int { while (true) { } return 1; }",
+            "fn f() -> i32 { while (true) { } return 1; }",
             "fn f() { return; }",
             "fn f(c: bool) { if (c) { return; } }",
-            "fn f() -> real { return 1; }"
+            "fn f() -> real { return 1int; }"
         ];
 
         foreach (string source in validSources)
@@ -868,7 +888,7 @@ public sealed class CompilerTests
     {
         const string validForwardSource = """
             var x = make();
-            fn make() -> int {
+            fn make() -> i32 {
                 return 1;
             }
             """;
@@ -881,7 +901,7 @@ public sealed class CompilerTests
 
         const string validFunctionVisibilitySource = """
             var g = 1;
-            fn f() -> int {
+            fn f() -> i32 {
                 return g;
             }
             """;
@@ -911,7 +931,7 @@ public sealed class CompilerTests
 
         string[] invalidSources =
         [
-            "fn f() -> int { return g; }\nvar g = 1;",
+            "fn f() -> i32 { return g; }\nvar g = 1;",
             "var a = b;\nvar b = 1;",
             "var a = make();\nfn make() { return 1; }"
         ];
@@ -983,13 +1003,13 @@ public sealed class CompilerTests
         }
 
         BytecodeModule valid = Compile("""
-            var a: real = 1;
-            var b = 1 + 2.0;
+            var a: real = 1int;
+            var b = 1int + 2.0real;
             var c = 2 ** 3;
-            var d = 2.0 ** 3;
+            var d = 2.0real ** 3int;
             var e = true == false;
             var f = "a" == "b";
-            var g = 1 == 2.0;
+            var g = 1int == 2.0real;
             var h = 5 % 2;
             """);
 
@@ -998,12 +1018,12 @@ public sealed class CompilerTests
             {
                 TypeRef.Real,
                 TypeRef.Real,
-                TypeRef.Int,
+                TypeRef.I32,
                 TypeRef.Real,
                 TypeRef.Bool,
                 TypeRef.Bool,
                 TypeRef.Bool,
-                TypeRef.Int
+                TypeRef.I32
             },
             valid.Globals.Select(global => global.Type).ToArray());
         Assert.True(valid.Functions[0].Instructions.Any(
@@ -1154,6 +1174,9 @@ public sealed class CompilerTests
             "var x: u8 = -1u8;",
             "var x: i8 = 1.5i8;",
             "var x = 1x8;",
+            "var x = 1.5int;",
+            "var x = 1.5i32;",
+            "var x = 42bool;",
             "var x: u8 = 1u8;\nvar y = -x;",
             "var x = 'A' + 'B';",
             "var x = 1i8 + 1i16;",
@@ -1296,12 +1319,12 @@ public sealed class CompilerTests
         [
             "var a: i32[][] = [];",
             "var a: void[] = [];",
-            "var a = [1i32, 2];",
+            "var a = [1i32, 2i64];",
             "var a = [];",
             "var x = 1; print(x[0]);",
             "var a = [1i32]; print(a[1.0]);",
-            "var a: i32[] = [1i32]; push(a, 1);",
-            "var a: i32[] = [1i32]; a[0] = 1;",
+            "var a: i32[] = [1i32]; push(a, 1int);",
+            "var a: i32[] = [1i32]; a[0] = 1int;",
             "var a: i32[] = [1i32]; print(a);",
             "var a: i32[] = [1i32]; var b: i32[] = [1i32]; print(a == b);",
             "var a = [[1i32]];",
@@ -1312,6 +1335,323 @@ public sealed class CompilerTests
             "var a: i32[] = [1i32]; remove(a);",
             "var len = 1;",
             "fn push() { }"
+        ];
+
+        foreach (string source in invalidSources)
+        {
+            Assert.Throws<CompileException>(() => Compile(source));
+        }
+    }
+
+    [Fact]
+    public void Compile_NumericLiteralDefaultsAndSuffixes()
+    {
+        const string source = """
+            var a = 1;
+            var b = 1.5;
+            var c = 1int;
+            var d = 1.5real;
+            var e = 1f32;
+            var f = 1i64;
+            var g = 42real;
+            print(a);
+            print(b);
+            print(c);
+            print(d);
+            print(e);
+            print(f);
+            print(g);
+            """;
+
+        BytecodeModule module = Compile(source);
+        TypeRef[] expectedTypes =
+        [
+            TypeRef.I32,
+            TypeRef.F64,
+            TypeRef.Int,
+            TypeRef.Real,
+            TypeRef.F32,
+            TypeRef.I64,
+            TypeRef.Real
+        ];
+
+        Assert.Equal(
+            expectedTypes,
+            module.Globals.Select(global => global.Type).ToArray());
+        Assert.Equal(
+            expectedTypes,
+            module.Constants.Select(value => value.Type).ToArray());
+        Assert.Equal(BigInteger.One, module.Constants[0].AsInteger());
+        Assert.Equal(1.5, module.Constants[1].AsFloating());
+        Assert.Equal(BigInteger.One, module.Constants[2].AsInt());
+        Assert.True(module.Constants[3].IsReal);
+        Assert.Equal(1.0, module.Constants[4].AsFloating());
+        Assert.Equal(BigInteger.One, module.Constants[5].AsInteger());
+        Assert.True(module.Constants[6].IsReal);
+
+        FunctionInfo entry = module.Functions[0];
+        Assert.Contains(
+            new Instruction(
+                OpCode.CallBuiltin,
+                (int)BuiltinId.PrintI32,
+                1),
+            entry.Instructions);
+        Assert.Contains(
+            new Instruction(
+                OpCode.CallBuiltin,
+                (int)BuiltinId.PrintF64,
+                1),
+            entry.Instructions);
+        Assert.Contains(
+            new Instruction(
+                OpCode.CallBuiltin,
+                (int)BuiltinId.PrintInt,
+                1),
+            entry.Instructions);
+        Assert.Contains(
+            new Instruction(
+                OpCode.CallBuiltin,
+                (int)BuiltinId.PrintReal,
+                1),
+            entry.Instructions);
+        Assert.Contains(
+            new Instruction(
+                OpCode.CallBuiltin,
+                (int)BuiltinId.PrintF32,
+                1),
+            entry.Instructions);
+        Assert.Contains(
+            new Instruction(
+                OpCode.CallBuiltin,
+                (int)BuiltinId.PrintI64,
+                1),
+            entry.Instructions);
+    }
+
+    [Fact]
+    public void Compile_DefaultIntegerLiteralSupportsI32MinimumAndIntSuffix()
+    {
+        BytecodeModule module = Compile(
+            "var min = -2147483648; var big = 2147483648int;");
+
+        Assert.Equal(
+            new[] { TypeRef.I32, TypeRef.Int },
+            module.Globals.Select(global => global.Type).ToArray());
+        Assert.Equal(
+            new BigInteger(-2147483648),
+            module.Constants[0].AsInteger());
+        Assert.Equal(
+            new BigInteger(2147483648L),
+            module.Constants[1].AsInt());
+        Assert.Throws<CompileException>(
+            () => Compile("var x = 2147483648;"));
+    }
+
+    [Fact]
+    public void Compile_DefaultLiteralTypesRequireMatchingTypesOrSuffixes()
+    {
+        string[] invalidSources =
+        [
+            "var x: int = 1;",
+            "var x: real = 1.5;",
+            "var x: f64 = 1;",
+            "var x: i64 = 1;",
+            "var x = 1 + 1.5;"
+        ];
+
+        foreach (string source in invalidSources)
+        {
+            Assert.Throws<CompileException>(() => Compile(source));
+        }
+
+        BytecodeModule valid = Compile("""
+            var a: real = 1int;
+            var b: real = 1.5real;
+            var c: f64 = 1.0;
+            var d: i32 = 1;
+            var e: i64 = 1i64;
+            """);
+
+        Assert.Equal(
+            new[]
+            {
+                TypeRef.Real,
+                TypeRef.Real,
+                TypeRef.F64,
+                TypeRef.I32,
+                TypeRef.I64
+            },
+            valid.Globals.Select(global => global.Type).ToArray());
+    }
+
+    [Fact]
+    public void Compile_DefaultArrayLiteralInferenceUsesExpectedFixedType()
+    {
+        const string source = """
+            var dynamic = [1, 2];
+            var fixed: [i32; 2] = [1, 2];
+            var repeated: [i32; 2] = [7; 2];
+            """;
+
+        BytecodeModule module = Compile(source);
+        TypeRef dynamicType =
+            TypeRef.DynamicArrayOf(TypeRef.I32);
+        TypeRef fixedType =
+            TypeRef.FixedArrayOf(TypeRef.I32, 2);
+
+        Assert.Equal(
+            new[] { dynamicType, fixedType, fixedType },
+            module.Globals.Select(global => global.Type).ToArray());
+
+        int i32Code = TypeRefInfo.GetScalarCode(TypeRef.I32);
+        FunctionInfo entry = module.Functions[0];
+
+        Assert.Contains(
+            new Instruction(OpCode.ArrayNew, i32Code, 2),
+            entry.Instructions);
+        Assert.Contains(
+            new Instruction(OpCode.ArrayNewFixed, i32Code, 2),
+            entry.Instructions);
+        Assert.Contains(
+            new Instruction(OpCode.ArrayRepeatFixed, i32Code, 2),
+            entry.Instructions);
+    }
+
+    [Fact]
+    public void Compile_FixedArraysUseCompileTimeLengthsAndOpcodes()
+    {
+        const string source = """
+            var a: [i32; 3i32] = [1, 2, 3];
+            var b: [i32; 2] = [7; 2];
+            var c: [i32; 0] = [];
+            print(len(a));
+            print(a[1]);
+            a[2] = 9;
+            print(contains(a, 9));
+            print(indexOf(a, 2));
+            print(isEmpty(c));
+            """;
+
+        BytecodeModule module = Compile(source);
+        TypeRef[] expectedTypes =
+        [
+            TypeRef.FixedArrayOf(TypeRef.I32, 3),
+            TypeRef.FixedArrayOf(TypeRef.I32, 2),
+            TypeRef.FixedArrayOf(TypeRef.I32, 0)
+        ];
+
+        Assert.Equal(
+            expectedTypes,
+            module.Globals.Select(global => global.Type).ToArray());
+
+        int i32Code = TypeRefInfo.GetScalarCode(TypeRef.I32);
+        FunctionInfo entry = module.Functions[0];
+
+        Assert.Contains(
+            new Instruction(OpCode.ArrayNewFixed, i32Code, 3),
+            entry.Instructions);
+        Assert.Contains(
+            new Instruction(OpCode.ArrayRepeatFixed, i32Code, 2),
+            entry.Instructions);
+        Assert.Contains(
+            new Instruction(OpCode.ArrayNewFixed, i32Code, 0),
+            entry.Instructions);
+        Assert.Contains(
+            new Instruction(OpCode.ArrayGet),
+            entry.Instructions);
+        Assert.Contains(
+            new Instruction(OpCode.ArraySet),
+            entry.Instructions);
+        Assert.Contains(
+            new Instruction(OpCode.ArrayLen),
+            entry.Instructions);
+        Assert.Contains(
+            new Instruction(OpCode.ArrayContains),
+            entry.Instructions);
+        Assert.Contains(
+            new Instruction(OpCode.ArrayIndexOf),
+            entry.Instructions);
+        Assert.Contains(
+            new Instruction(OpCode.ArrayIsEmpty),
+            entry.Instructions);
+    }
+
+    [Fact]
+    public void Compile_FixedArraysWorkInFunctionsAndArguments()
+    {
+        const string source = """
+            fn make() -> [i32; 2] {
+                return [4, 5];
+            }
+            fn sum(values: [i32; 2]) -> i32 {
+                return values[0] + values[1];
+            }
+            fn count(values: [i32; 2]) -> int {
+                return len(values);
+            }
+            var a: [i32; 2] = make();
+            var b: [i32; 2] = a;
+            print(sum(b));
+            print(count([1, 2]));
+            """;
+
+        BytecodeModule module = Compile(source);
+        TypeRef fixedType =
+            TypeRef.FixedArrayOf(TypeRef.I32, 2);
+
+        Assert.Equal(fixedType, GetFunction(module, "make").ReturnType);
+        Assert.Equal(
+            new[] { fixedType },
+            GetFunction(module, "sum").ParameterTypes.ToArray());
+        Assert.Equal(
+            new[] { fixedType },
+            GetFunction(module, "count").ParameterTypes.ToArray());
+        Assert.Equal(TypeRef.Int, GetFunction(module, "count").ReturnType);
+        Assert.Contains(
+            new Instruction(
+                OpCode.ArrayNewFixed,
+                TypeRefInfo.GetScalarCode(TypeRef.I32),
+                2),
+            GetFunction(module, "make").Instructions);
+        Assert.Contains(
+            new Instruction(
+                OpCode.ArrayNewFixed,
+                TypeRefInfo.GetScalarCode(TypeRef.I32),
+                2),
+            module.Functions[0].Instructions);
+    }
+
+    [Fact]
+    public void Compile_RejectsInvalidFixedArraySources()
+    {
+        string[] invalidSources =
+        [
+            "var a: [i32; 3] = [1, 2];",
+            "var a: [i32; 0] = [1];",
+            "var a: [i32; 2] = [];",
+            "var a: [i32; 2] = [1, 2, 3];",
+            "var a: [i32; 2] = [1, 2i64];",
+            "var a: [i64; 2] = [1, 2];",
+            "var a: [i32; 2] = [1; 3];",
+            "var n = 2; var a: [i32; 2] = [1; n];",
+            "var a: [i32; 2] = [1, 2]; push(a, 3);",
+            "var a: [i32; 2] = [1, 2]; pop(a);",
+            "var a: [i32; 2] = [1, 2]; insert(a, 1, 3);",
+            "var a: [i32; 2] = [1, 2]; remove(a, 0);",
+            "var a: [i32; 2] = [1, 2]; clear(a);",
+            "var a: [i32; 2] = [1, 2]; var b: i32[] = a;",
+            "var a: [i32; 2] = [1, 2]; var b: [i32; 3] = a;",
+            "var a: [i32; 2] = [1, 2]; a = [1];",
+            "var a: [i32; 2] = [1, 2]; a[0] = 1i64;",
+            "fn f(values: [i32; 2]) { } f([1]);",
+            "fn f() -> [i32; 2] { return [1]; }",
+            "var a: [[i32; 2]; 3] = [];",
+            "var a: [void; 2] = [];",
+            "var a: [i32; -1] = [];",
+            "var a: [i32; 3real] = [];",
+            "var a: [i32; 2147483648] = [];",
+            "var a: [i32; 2] = [1, 2]; print(a == a);",
+            "var a: [i32; 2] = [1, 2]; print(a);"
         ];
 
         foreach (string source in invalidSources)

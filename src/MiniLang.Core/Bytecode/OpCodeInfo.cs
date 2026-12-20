@@ -56,7 +56,9 @@ public static class OpCodeInfo
         new(OpCode.ArrayClear, "array_clear", 0),
         new(OpCode.ArrayIsEmpty, "array_is_empty", 0),
         new(OpCode.ArrayContains, "array_contains", 0),
-        new(OpCode.ArrayIndexOf, "array_index_of", 0)
+        new(OpCode.ArrayIndexOf, "array_index_of", 0),
+        new(OpCode.ArrayNewFixed, "array_new_fixed", 2),
+        new(OpCode.ArrayRepeatFixed, "array_repeat_fixed", 2)
     ];
 
     private static readonly IReadOnlyList<OpCodeDefinition> DefinitionList =

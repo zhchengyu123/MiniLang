@@ -40,6 +40,10 @@ public sealed class ExamplesTests
             "arrays.ml",
             "3\n20\n40\n40\n3\n15\n15\n" +
             "true\n2\ntrue\n3\n"
+        ),
+        (
+            "fixed_arrays.ml",
+            "3\n20\n25\ntrue\n2\n2\n7\n0\n"
         )
     ];
 

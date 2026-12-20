@@ -287,8 +287,10 @@ internal sealed class Lexer
                     suffix,
                     out TypeRef suffixType) ||
                 (!TypeRefInfo.IsFixedInteger(suffixType) &&
+                 suffixType != TypeRef.Int &&
                  suffixType != TypeRef.F32 &&
-                 suffixType != TypeRef.F64))
+                 suffixType != TypeRef.F64 &&
+                 suffixType != TypeRef.Real))
             {
                 throw Error(
                     suffixLocation,

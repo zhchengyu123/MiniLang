@@ -1,10 +1,10 @@
 // 任意精度整数、十进制实数和内置数学函数。
-var big = 2 ** 100;
+var big = 2int ** 100int;
 print(big);
-print(big + 1);
+print(big + 1int);
 
-print(0.1 + 0.2);
-print(1.0 / 4.0);
-print(sqrt(9.0));
-print(toInt(2.9));
-print(abs(-7));
+print(0.1real + 0.2real);
+print(1.0real / 4.0real);
+print(sqrt(9.0real));
+print(toInt(2.9real));
+print(abs(-7int));

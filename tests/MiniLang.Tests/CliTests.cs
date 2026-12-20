@@ -43,7 +43,7 @@ public sealed class CliTests
         using var temp = new TempDirectory();
         string sourcePath = CreateSource(
             temp,
-            "print(1.0 / 3.0);");
+            "print(1.0real / 3.0real);");
 
         CliResult result = Invoke(
             "run",
@@ -94,7 +94,7 @@ public sealed class CliTests
         string sourcePath = CreateSource(
             temp,
             """
-            fn recurse(n: int) -> int {
+            fn recurse(n: i32) -> i32 {
                 return recurse(n + 1);
             }
             print(recurse(0));
@@ -159,7 +159,7 @@ public sealed class CliTests
     {
         CliResult precision = Invoke(
             "eval",
-            "print(1.0 / 3.0);",
+            "print(1.0real / 3.0real);",
             "--precision",
             "10");
         Assert.Equal(0, precision.ExitCode);
@@ -195,7 +195,7 @@ public sealed class CliTests
         CliResult depth = Invoke(
             "eval",
             """
-            fn recurse(n: int) -> int {
+            fn recurse(n: i32) -> i32 {
                 return recurse(n + 1);
             }
             print(recurse(0));
@@ -231,10 +231,10 @@ public sealed class CliTests
     public void Cli_Eval_ReportsRuntimeCallStack()
     {
         const string source = """
-            fn inner(value: int) -> int {
+            fn inner(value: i32) -> i32 {
                 return 10 / value;
             }
-            fn outer(value: int) -> int {
+            fn outer(value: i32) -> i32 {
                 return inner(value);
             }
             print(outer(0));
@@ -273,6 +273,19 @@ public sealed class CliTests
 
         Assert.Equal(0, result.ExitCode);
         Assert.Equal("3\n3\ntrue\n9\n", result.Output);
+        Assert.Equal(string.Empty, result.Error);
+    }
+
+    [Fact]
+    public void Cli_Eval_SupportsFixedArraysAndDefaultLiteralTypes()
+    {
+        CliResult result = Invoke(
+            "eval",
+            "var a: [i32; 2] = [1, 2]; print(a[0]); " +
+            "print(len(a)); print(1 + 2); print(1.0 / 4.0);");
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal("1\n2\n3\n0.25\n", result.Output);
         Assert.Equal(string.Empty, result.Error);
     }
 
@@ -331,7 +344,7 @@ public sealed class CliTests
     public void Cli_Compile_UsesPrecisionAndWritesDebugInformation()
     {
         using var temp = new TempDirectory();
-        string sourcePath = CreateSource(temp, "var x = 1.2345;");
+        string sourcePath = CreateSource(temp, "var x = 1.2345real;");
         string modulePath = temp.GetPath("out.mlbc");
 
         CliResult compile = Invoke(
@@ -385,7 +398,7 @@ public sealed class CliTests
         string depthSource = CreateSource(
             temp,
             """
-            fn recurse(n: int) -> int {
+            fn recurse(n: i32) -> i32 {
                 return recurse(n + 1);
             }
             print(recurse(0));

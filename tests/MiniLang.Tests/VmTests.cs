@@ -52,15 +52,15 @@ public sealed class VmTests
     public void Vm_RealSpecialValuesPrecisionAndComparisons()
     {
         const string source = """
-            var zero = 0.0;
+            var zero = 0.0real;
             var nan = zero / zero;
             print(nan);
-            print(1.0 / zero);
-            print(-1.0 / zero);
+            print(1.0real / zero);
+            print(-1.0real / zero);
             print(nan == nan);
             print(nan != nan);
-            print(nan < 1.0);
-            print(1.0 / 3.0);
+            print(nan < 1.0real);
+            print(1.0real / 3.0real);
             """;
 
         Assert.Equal(
@@ -72,7 +72,7 @@ public sealed class VmTests
     public void Vm_FunctionsRecursionAndVoid()
     {
         const string source = """
-            fn fact(n: int) -> int {
+            fn fact(n: i32) -> i32 {
                 if (n <= 1) {
                     return 1;
                 }
@@ -159,11 +159,11 @@ public sealed class VmTests
     public void Vm_EvaluationOrderIsLeftToRight()
     {
         const string source = """
-            fn trace(value: int) -> int {
+            fn trace(value: i32) -> i32 {
                 print(value);
                 return value;
             }
-            fn pair(a: int, b: int) -> int {
+            fn pair(a: i32, b: i32) -> i32 {
                 return a * 10 + b;
             }
             print(pair(trace(1), trace(2)));
@@ -181,19 +181,21 @@ public sealed class VmTests
         const string source = """
             print(toString(123));
             print(toString(2.5));
+            print(toString(123int));
+            print(toString(2.5real));
             print(toString(true));
-            print(toInt(2.9));
-            print(toReal(3));
-            print(abs(-5));
-            print(abs(-2.5));
-            print(floor(-2.3));
-            print(ceil(-2.3));
-            print(sqrt(2.25));
-            print(sqrt(-1.0));
+            print(toInt(2.9real));
+            print(toReal(3int));
+            print(abs(-5int));
+            print(abs(-2.5real));
+            print(floor(-2.3real));
+            print(ceil(-2.3real));
+            print(sqrt(2.25real));
+            print(sqrt(-1.0real));
             """;
 
         Assert.Equal(
-            "123\n2.5\ntrue\n2\n3.0\n5\n2.5\n-3.0\n-2.0\n1.5\nNaN\n",
+            "123\n2.5\n123\n2.5\ntrue\n2\n3.0\n5\n2.5\n-3.0\n-2.0\n1.5\nNaN\n",
             Run(source));
     }
 
@@ -201,17 +203,17 @@ public sealed class VmTests
     public void Vm_ImplicitConversionsAndMixedNumericOperators()
     {
         const string source = """
-            print(1 + 2.0);
-            print(1.5 + 2.5);
-            print(1.5 - 0.5);
-            print(1.5 * 2.0);
-            var x: real = 3;
+            print(1int + 2.0real);
+            print(1.5real + 2.5real);
+            print(1.5real - 0.5real);
+            print(1.5real * 2.0real);
+            var x: real = 3int;
             print(x);
-            print(1 == 2.0);
+            print(1int == 2.0real);
             fn f(v: real) -> real {
                 return v;
             }
-            print(f(4));
+            print(f(4int));
             """;
 
         Assert.Equal(
@@ -241,8 +243,8 @@ public sealed class VmTests
             print(-128i8);
             print(int(i8(-128)));
             print(u64(18446744073709551615u64));
-            print(i128(170141183460469231731687303715884105727));
-            print(u128(340282366920938463463374607431768211455));
+            print(i128(170141183460469231731687303715884105727int));
+            print(u128(340282366920938463463374607431768211455int));
             print(f64(42));
             print(i32(f64(3.9)));
             print(int(f64(-3.9)));
@@ -352,7 +354,7 @@ public sealed class VmTests
     public void Vm_IfElseAndInferredReturnType()
     {
         const string source = """
-            fn choose(flag: bool) -> int {
+            fn choose(flag: bool) -> i32 {
                 if (flag) {
                     return 1;
                 } else {
@@ -361,9 +363,9 @@ public sealed class VmTests
             }
             fn mixed(flag: bool) {
                 if (flag) {
-                    return 1;
+                    return 1int;
                 } else {
-                    return 2.5;
+                    return 2.5real;
                 }
             }
             print(choose(true));
@@ -385,7 +387,7 @@ public sealed class VmTests
                 print(x);
             }
             print(x);
-            fn f(x: int) -> int {
+            fn f(x: i32) -> i32 {
                 {
                     var x = x + 10;
                     return x;
@@ -419,7 +421,7 @@ public sealed class VmTests
                 sum = sum + i;
             }
             print(sum);
-            fn find() -> int {
+            fn find() -> i32 {
                 var n = 0;
                 while (true) {
                     if (n == 4) {
@@ -440,7 +442,7 @@ public sealed class VmTests
     {
         const string source = """
             var g = 1;
-            fn read() -> int {
+            fn read() -> i32 {
                 return g;
             }
             print(read());
@@ -457,7 +459,7 @@ public sealed class VmTests
         const string source = """
             var a = read();
             var b = 1;
-            fn read() -> int {
+            fn read() -> i32 {
                 return b;
             }
             """;
@@ -482,7 +484,7 @@ public sealed class VmTests
         Assert.Contains("指数不能为负", negativePower.ErrorMessage);
 
         VmRuntimeException invalidToInt =
-            RunError("print(toInt(1.0 / 0.0));");
+            RunError("print(toInt(1.0real / 0.0real));");
         Assert.Contains("非有限", invalidToInt.ErrorMessage);
     }
 
@@ -490,10 +492,10 @@ public sealed class VmTests
     public void Vm_RuntimeErrorIncludesCallStack()
     {
         const string source = """
-            fn inner(value: int) -> int {
+            fn inner(value: i32) -> i32 {
                 return 10 / value;
             }
-            fn outer(value: int) -> int {
+            fn outer(value: i32) -> i32 {
                 return inner(value);
             }
             print(outer(0));
@@ -529,7 +531,7 @@ public sealed class VmTests
     public void Vm_RuntimeErrorTruncatesLongCallStack()
     {
         const string source = """
-            fn recurse(n: int) -> int {
+            fn recurse(n: i32) -> i32 {
                 return recurse(n + 1);
             }
             print(recurse(0));
@@ -601,6 +603,9 @@ public sealed class VmTests
         Assert.Equal(
             VmOptions.DefaultMaxSteps,
             options.MaxSteps);
+        Assert.Equal(
+            VmOptions.DefaultMaxArrayLength,
+            options.MaxArrayLength);
     }
 
     [Fact]
@@ -628,13 +633,21 @@ public sealed class VmTests
             () => new VirtualMachine(
                 module,
                 new VmOptions { MaxSteps = -1 }));
+        Assert.Throws<ArgumentOutOfRangeException>(
+            () => new VirtualMachine(
+                module,
+                new VmOptions { MaxArrayLength = 0 }));
+        Assert.Throws<ArgumentOutOfRangeException>(
+            () => new VirtualMachine(
+                module,
+                new VmOptions { MaxArrayLength = -1 }));
     }
 
     [Fact]
     public void Vm_MaxCallDepthStopsRunawayRecursion()
     {
         const string source = """
-            fn recurse(n: int) -> int {
+            fn recurse(n: i32) -> i32 {
                 return recurse(n + 1);
             }
             print(recurse(0));
@@ -953,8 +966,8 @@ public sealed class VmTests
     public void Vm_ArraysSupportAllScalarElementTypes()
     {
         const string source = """
-            var a: int[] = [1, 2];
-            var b: real[] = [1.5, 2.5];
+            var a: int[] = [1int, 2int];
+            var b: real[] = [1.5real, 2.5real];
             var c: bool[] = [true, false];
             var d: string[] = ["x", "y"];
             var e: i8[] = [-1i8];
@@ -989,7 +1002,7 @@ public sealed class VmTests
             print(q[0]);
             print(contains(c, false));
             print(indexOf(d, "y"));
-            print(contains(b, 2.5));
+            print(contains(b, 2.5real));
             print(contains(q, 'A'));
             """;
 
@@ -1014,7 +1027,7 @@ public sealed class VmTests
             }
             fn sum(values: i32[]) -> i32 {
                 var total: i32 = 0i32;
-                for (var i: int = 0; i < len(values); i = i + 1) {
+                for (var i: int = 0int; i < len(values); i = i + 1int) {
                     total = total + values[i];
                 }
                 return total;
@@ -1124,6 +1137,114 @@ public sealed class VmTests
             "最大数组长度",
             RunError(
                 "var a: i32[] = [1i32; 1000001];")
+                .ErrorMessage);
+    }
+
+    [Fact]
+    public void Vm_FixedArrayOperationsAndReferenceSemantics()
+    {
+        const string source = """
+            var a: [i32; 3] = [1, 2, 3];
+            var alias: [i32; 3] = a;
+            alias[1] = 20;
+            print(len(a));
+            print(a[1]);
+            print(a[2]);
+            a[0] = 10;
+            print(a[0]);
+            print(contains(a, 20));
+            print(indexOf(a, 20));
+            print(isEmpty(a));
+            var b: [i32; 2] = [7; 2];
+            print(len(b));
+            print(b[1]);
+            var c: [i32; 0] = [];
+            print(len(c));
+            print(isEmpty(c));
+            var d: [i32; 2] = [1, 2];
+            d = [3, 4];
+            print(d[1]);
+            """;
+
+        Assert.Equal(
+            "3\n20\n3\n10\ntrue\n1\nfalse\n2\n7\n0\ntrue\n4\n",
+            Run(source));
+    }
+
+    [Fact]
+    public void Vm_FixedArraysWorkInFunctionsAndWithScalarTypes()
+    {
+        const string source = """
+            fn make() -> [i32; 2] {
+                return [4, 5];
+            }
+            fn sum(values: [i32; 2]) -> i32 {
+                return values[0] + values[1];
+            }
+            fn count(values: [i32; 2]) -> int {
+                return len(values);
+            }
+            var a: [i32; 2] = make();
+            var b: [i32; 2] = a;
+            b[0] = 10;
+            print(sum(a));
+            print(count(a));
+            print(count([1, 2]));
+            var numbers: [f64; 2] = [1.5, 2.5];
+            print(numbers[1]);
+            var words: [string; 2] = ["a", "b"];
+            print(words[1]);
+            var letters: [char; 1] = ['Z'];
+            print(letters[0]);
+            var flags: [bool; 2] = [true, false];
+            print(flags[1]);
+            var ints: [int; 2] = [1int, 2int];
+            print(ints[1]);
+            var reals: [real; 2] = [1.5real, 2.5real];
+            print(reals[1]);
+            """;
+
+        Assert.Equal(
+            "15\n2\n2\n2.5\nb\nZ\nfalse\n2\n2.5\n",
+            Run(source));
+    }
+
+    [Fact]
+    public void Vm_DefaultNumericLiteralsUseI32AndF64()
+    {
+        Assert.Equal(
+            "3\n2.5\n",
+            Run("print(1 + 2); print(1.5 + 1.0);"));
+        Assert.Equal(
+            "2147483649\n",
+            Run("print(2147483648int + 1int);"));
+        Assert.Contains(
+            "i32",
+            RunError("print(2147483647 + 1);").ErrorMessage);
+    }
+
+    [Fact]
+    public void Vm_ReportsFixedArrayRuntimeErrors()
+    {
+        Assert.Contains(
+            "超出范围",
+            RunError(
+                "var a: [i32; 2] = [1, 2]; print(a[2]);")
+                .ErrorMessage);
+        Assert.Contains(
+            "不能为负数",
+            RunError(
+                "var a: [i32; 2] = [1, 2]; print(a[-1]);")
+                .ErrorMessage);
+        Assert.Contains(
+            "超出范围",
+            RunError(
+                "var a: [i32; 2] = [1, 2]; a[2] = 3;")
+                .ErrorMessage);
+        Assert.Contains(
+            "最大数组长度",
+            RunError(
+                "var a: [i32; 1000001] = [1; 1000001];")
                 .ErrorMessage);
     }
 

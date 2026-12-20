@@ -1101,6 +1101,7 @@ internal sealed partial class AssemblyParser
             }
 
             case OpCode.ArrayNew:
+            case OpCode.ArrayNewFixed:
                 return new Instruction(
                     instruction.Code,
                     ResolveArrayElementType(instruction),
@@ -1110,6 +1111,12 @@ internal sealed partial class AssemblyParser
                 return new Instruction(
                     instruction.Code,
                     ResolveArrayElementType(instruction));
+
+            case OpCode.ArrayRepeatFixed:
+                return new Instruction(
+                    instruction.Code,
+                    ResolveArrayElementType(instruction),
+                    instruction.ArgumentCount);
 
             default:
                 return new Instruction(instruction.Code);
@@ -1261,6 +1268,68 @@ internal sealed partial class AssemblyParser
         string missingMessage)
     {
         AssemblyToken token = TokenAt(tokens, index);
+
+        if (token.Kind == AssemblyTokenKind.LeftBracket)
+        {
+            index++;
+            AssemblyToken elementToken = TokenAt(tokens, index);
+
+            if (elementToken.Kind != AssemblyTokenKind.Identifier)
+            {
+                throw Error(
+                    lineNumber,
+                    elementToken.Column,
+                    "固定长度数组需要标量元素类型。");
+            }
+
+            index++;
+
+            if (!TypeRefInfo.TryParseKeyword(
+                    elementToken.Text,
+                    out TypeRef elementType) ||
+                !TypeRefInfo.IsValueType(elementType))
+            {
+                throw Error(
+                    lineNumber,
+                    elementToken.Column,
+                    context + "元素类型无效：'" +
+                    elementToken.Text + "'。");
+            }
+
+            Expect(
+                tokens,
+                ref index,
+                AssemblyTokenKind.Semicolon,
+                lineNumber,
+                "固定长度数组类型需要 ';'。");
+            AssemblyToken lengthToken = Expect(
+                tokens,
+                ref index,
+                AssemblyTokenKind.Number,
+                lineNumber,
+                "固定长度数组长度必须是非负整数。");
+            int length = ParseNonNegativeInt(
+                lengthToken,
+                lineNumber,
+                "固定长度数组长度必须是非负整数。");
+            Expect(
+                tokens,
+                ref index,
+                AssemblyTokenKind.RightBracket,
+                lineNumber,
+                "固定长度数组类型需要 ']'。");
+
+            if (TokenAt(tokens, index).Kind ==
+                AssemblyTokenKind.LeftBracket)
+            {
+                throw Error(
+                    lineNumber,
+                    TokenAt(tokens, index).Column,
+                    "暂不支持嵌套数组类型。");
+            }
+
+            return TypeRef.FixedArrayOf(elementType, length);
+        }
 
         if (token.Kind != AssemblyTokenKind.Identifier)
         {

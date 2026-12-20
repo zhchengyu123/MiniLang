@@ -50,7 +50,8 @@ minilang help
 读取 `.ml` 源文件，编译为模块并立即执行。
 
 - 默认精度 50；`--precision N` 只控制 `real` 的十进制精度，不影响
-  `f32`/`f64`；
+  `f32`/`f64`（默认浮点字面量是 `f64`；需要测试 `real` 精度时使用
+  `1.5real` 这类字面量）；
 - 编译时保留调试信息，使运行时错误可以报告源位置；
 - `--trace` 把逐指令跟踪写入标准错误；
 - `--max-steps N` 最多执行 N 条指令（默认 10000000），在执行第 N+1 条指令前停止；
@@ -65,6 +66,7 @@ minilang run examples/fib.ml --precision 20
 minilang run examples/control.ml --trace --max-steps 1000
 minilang run examples/fib.ml --max-depth 512 --max-stack 4096
 minilang run examples/arrays.ml --max-array-length 100
+minilang run examples/fixed_arrays.ml
 ```
 
 ### 2.2 `check`
@@ -111,7 +113,7 @@ minilang exec fib.mlbc --max-depth 512 --max-stack 4096
 
 ```powershell
 minilang eval "print(1 + 2);"
-minilang eval "fn square(x: int) -> int { return x * x; } print(square(5));"
+minilang eval "fn square(x: i32) -> i32 { return x * x; } print(square(5));"
 minilang eval "print(1.0 / 3.0);" --precision 10
 ```
 

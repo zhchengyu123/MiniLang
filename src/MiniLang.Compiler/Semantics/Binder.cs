@@ -800,7 +800,7 @@ internal sealed class Binder
             ArrayLiteralExpression array =>
                 BindArrayLiteral(array, expectedType),
             ArrayRepeatExpression repeat =>
-                BindArrayRepeatExpression(repeat),
+                BindArrayRepeatExpression(repeat, expectedType),
             IndexExpression index =>
                 BindIndexExpression(index),
             _ => throw new InvalidOperationException(
@@ -832,11 +832,14 @@ internal sealed class Binder
                     TypeName(expectedType) + "。");
             }
 
-            if (expectedType.IsFixedArray)
+            if (expectedType.FixedLength is int emptyFixedLength &&
+                emptyFixedLength != 0)
             {
                 throw Error(
                     literal.Location,
-                    "固定长度数组将在下一阶段支持。");
+                    "空数组字面量的长度为 0，但目标类型 " +
+                    TypeName(expectedType) + " 需要 " +
+                    emptyFixedLength + " 个元素。");
             }
 
             if (TypeRefInfo
@@ -885,11 +888,41 @@ internal sealed class Binder
             }
         }
 
+        if (expectedType is not null &&
+            expectedType.FixedLength is int fixedLength)
+        {
+            if (literal.Elements.Count != fixedLength)
+            {
+                throw Error(
+                    literal.Location,
+                    "数组字面量长度为 " + literal.Elements.Count +
+                    "，但目标固定长度数组 " + TypeName(expectedType) +
+                    " 需要 " + fixedLength + " 个元素。");
+            }
+
+            TypeRef expectedElementType =
+                TypeRefInfo.GetArrayElementType(expectedType);
+
+            if (elementType != expectedElementType)
+            {
+                throw Error(
+                    literal.Location,
+                    "数组字面量元素类型为 " +
+                    TypeName(elementType!) +
+                    "，但目标类型 " + TypeName(expectedType) +
+                    " 的元素类型是 " +
+                    TypeName(expectedElementType) + "。");
+            }
+
+            return expectedType;
+        }
+
         return TypeRef.DynamicArrayOf(elementType!);
     }
 
     private TypeRef BindArrayRepeatExpression(
-        ArrayRepeatExpression expression)
+        ArrayRepeatExpression expression,
+        TypeRef? expectedType)
     {
         TypeRef valueType = BindExpression(expression.Value);
         RequireValue(
@@ -916,6 +949,40 @@ internal sealed class Binder
                 expression.Count.Location,
                 "数组重复数量必须是整数类型，实际为 " +
                 TypeName(countType) + "。");
+        }
+
+        if (expectedType is not null &&
+            expectedType.FixedLength is int fixedLength)
+        {
+            TypeRef expectedElementType =
+                TypeRefInfo.GetArrayElementType(expectedType);
+
+            if (valueType != expectedElementType)
+            {
+                throw Error(
+                    expression.Value.Location,
+                    "数组重复元素类型为 " + TypeName(valueType) +
+                    "，但目标类型 " + TypeName(expectedType) +
+                    " 的元素类型是 " +
+                    TypeName(expectedElementType) + "。");
+            }
+
+            if (expression.Count is not IntLiteralExpression countLiteral)
+            {
+                throw Error(
+                    expression.Count.Location,
+                    "固定长度数组的重复数量必须是编译期整数常量。");
+            }
+
+            if (countLiteral.Value != fixedLength)
+            {
+                throw Error(
+                    expression.Count.Location,
+                    "重复数量 " + countLiteral.Value +
+                    " 与固定长度 " + fixedLength + " 不一致。");
+            }
+
+            return expectedType;
         }
 
         return TypeRef.DynamicArrayOf(valueType);
@@ -970,7 +1037,7 @@ internal sealed class Binder
                 "无效的整数常量 '" + literal.Text + "'。");
         }
 
-        TypeRef type = literal.FixedType ?? TypeRef.Int;
+        TypeRef type = literal.FixedType ?? TypeRef.I32;
 
         if (type != TypeRef.Int)
         {
@@ -998,7 +1065,7 @@ internal sealed class Binder
 
     private TypeRef BindRealLiteral(RealLiteralExpression literal)
     {
-        TypeRef type = literal.FixedType ?? TypeRef.Real;
+        TypeRef type = literal.FixedType ?? TypeRef.F64;
 
         if (type == TypeRef.F32 || type == TypeRef.F64)
         {
@@ -1418,31 +1485,53 @@ internal sealed class Binder
                 break;
 
             case ArrayIntrinsic.Push:
+            {
                 RequireIntrinsicArity(expression, 2);
+                (TypeRef arrayType, TypeRef elementType) =
+                    RequireArrayArgument(
+                        expression,
+                        argumentTypes,
+                        0);
+                RequireMutableArrayArgument(
+                    expression,
+                    arrayType,
+                    0);
                 RequireExactArrayElementArgument(
                     expression,
                     argumentTypes,
                     1,
+                    elementType);
+                resultType = TypeRef.Void;
+                break;
+            }
+
+            case ArrayIntrinsic.Pop:
+            {
+                RequireIntrinsicArity(expression, 1);
+                (TypeRef arrayType, TypeRef elementType) =
                     RequireArrayArgument(
                         expression,
                         argumentTypes,
-                        0));
-                resultType = TypeRef.Void;
-                break;
-
-            case ArrayIntrinsic.Pop:
-                RequireIntrinsicArity(expression, 1);
-                resultType = RequireArrayArgument(
+                        0);
+                RequireMutableArrayArgument(
                     expression,
-                    argumentTypes,
+                    arrayType,
                     0);
+                resultType = elementType;
                 break;
+            }
 
             case ArrayIntrinsic.Insert:
+            {
                 RequireIntrinsicArity(expression, 3);
-                TypeRef insertElementType = RequireArrayArgument(
+                (TypeRef arrayType, TypeRef elementType) =
+                    RequireArrayArgument(
+                        expression,
+                        argumentTypes,
+                        0);
+                RequireMutableArrayArgument(
                     expression,
-                    argumentTypes,
+                    arrayType,
                     0);
                 RequireIntegerArgument(
                     expression,
@@ -1452,31 +1541,46 @@ internal sealed class Binder
                     expression,
                     argumentTypes,
                     2,
-                    insertElementType);
+                    elementType);
                 resultType = TypeRef.Void;
                 break;
+            }
 
             case ArrayIntrinsic.Remove:
+            {
                 RequireIntrinsicArity(expression, 2);
-                TypeRef removeElementType = RequireArrayArgument(
+                (TypeRef arrayType, TypeRef elementType) =
+                    RequireArrayArgument(
+                        expression,
+                        argumentTypes,
+                        0);
+                RequireMutableArrayArgument(
                     expression,
-                    argumentTypes,
+                    arrayType,
                     0);
                 RequireIntegerArgument(
                     expression,
                     argumentTypes,
                     1);
-                resultType = removeElementType;
+                resultType = elementType;
                 break;
+            }
 
             case ArrayIntrinsic.Clear:
+            {
                 RequireIntrinsicArity(expression, 1);
-                RequireArrayArgument(
+                (TypeRef arrayType, _) =
+                    RequireArrayArgument(
+                        expression,
+                        argumentTypes,
+                        0);
+                RequireMutableArrayArgument(
                     expression,
-                    argumentTypes,
+                    arrayType,
                     0);
                 resultType = TypeRef.Void;
                 break;
+            }
 
             case ArrayIntrinsic.IsEmpty:
                 RequireIntrinsicArity(expression, 1);
@@ -1488,30 +1592,38 @@ internal sealed class Binder
                 break;
 
             case ArrayIntrinsic.Contains:
+            {
                 RequireIntrinsicArity(expression, 2);
+                (TypeRef _, TypeRef elementType) =
+                    RequireArrayArgument(
+                        expression,
+                        argumentTypes,
+                        0);
                 RequireExactArrayElementArgument(
                     expression,
                     argumentTypes,
                     1,
-                    RequireArrayArgument(
-                        expression,
-                        argumentTypes,
-                        0));
+                    elementType);
                 resultType = TypeRef.Bool;
                 break;
+            }
 
             case ArrayIntrinsic.IndexOf:
+            {
                 RequireIntrinsicArity(expression, 2);
+                (TypeRef _, TypeRef elementType) =
+                    RequireArrayArgument(
+                        expression,
+                        argumentTypes,
+                        0);
                 RequireExactArrayElementArgument(
                     expression,
                     argumentTypes,
                     1,
-                    RequireArrayArgument(
-                        expression,
-                        argumentTypes,
-                        0));
+                    elementType);
                 resultType = TypeRef.Int;
                 break;
+            }
 
             default:
                 throw new InvalidOperationException(
@@ -1536,7 +1648,8 @@ internal sealed class Binder
         }
     }
 
-    private static TypeRef RequireArrayArgument(
+    private static (TypeRef ArrayType, TypeRef ElementType)
+        RequireArrayArgument(
         CallExpression expression,
         TypeRef[] argumentTypes,
         int index)
@@ -1562,7 +1675,24 @@ internal sealed class Binder
                 "暂不支持嵌套数组。");
         }
 
-        return elementType;
+        return (type, elementType);
+    }
+
+    private static void RequireMutableArrayArgument(
+        CallExpression expression,
+        TypeRef arrayType,
+        int index)
+    {
+        if (!arrayType.IsFixedArray)
+        {
+            return;
+        }
+
+        throw Error(
+            expression.Arguments[index].Location,
+            "函数 '" + expression.Name +
+            "' 不支持固定长度数组 " + TypeName(arrayType) +
+            "：固定长度数组的长度不可改变。");
     }
 
     private static void RequireExactArrayElementArgument(

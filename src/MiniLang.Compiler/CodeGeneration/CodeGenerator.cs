@@ -189,12 +189,6 @@ internal sealed class CodeGenerator
 
         if (symbol.ReturnType.IsArray)
         {
-            if (!symbol.ReturnType.IsDynamicArray)
-            {
-                throw new InvalidOperationException(
-                    "固定长度数组返回类型将在下一阶段支持。");
-            }
-
             TypeRef elementType =
                 TypeRefInfo.GetArrayElementType(symbol.ReturnType);
 
@@ -202,6 +196,21 @@ internal sealed class CodeGenerator
             {
                 throw new InvalidOperationException(
                     "暂不支持嵌套数组返回类型。");
+            }
+
+            if (symbol.ReturnType.FixedLength is int fixedLength)
+            {
+                builder.Emit(
+                    OpCode.Push,
+                    location,
+                    _constants.Add(DefaultValue(elementType)));
+                builder.Emit(
+                    OpCode.ArrayRepeatFixed,
+                    location,
+                    TypeRefInfo.GetScalarCode(elementType),
+                    fixedLength);
+                builder.Emit(OpCode.Return, location);
+                return;
             }
 
             builder.Emit(
@@ -895,10 +904,10 @@ internal sealed class CodeGenerator
     private void GenerateArrayLiteralExpression(
         ArrayLiteralExpression expression)
     {
-        if (!expression.Type.IsDynamicArray)
+        if (!expression.Type.IsArray)
         {
             throw new InvalidOperationException(
-                "数组字面量必须是可变长度数组类型。");
+                "数组字面量必须是数组类型。");
         }
 
         TypeRef elementType =
@@ -913,6 +922,22 @@ internal sealed class CodeGenerator
                 element.Location);
         }
 
+        if (expression.Type.FixedLength is int fixedLength)
+        {
+            if (expression.Elements.Count != fixedLength)
+            {
+                throw new InvalidOperationException(
+                    "固定长度数组字面量长度与类型不一致。");
+            }
+
+            _currentFunction!.Emit(
+                OpCode.ArrayNewFixed,
+                expression.Location,
+                TypeRefInfo.GetScalarCode(elementType),
+                fixedLength);
+            return;
+        }
+
         _currentFunction!.Emit(
             OpCode.ArrayNew,
             expression.Location,
@@ -923,16 +948,27 @@ internal sealed class CodeGenerator
     private void GenerateArrayRepeatExpression(
         ArrayRepeatExpression expression)
     {
-        if (!expression.Type.IsDynamicArray)
+        if (!expression.Type.IsArray)
         {
             throw new InvalidOperationException(
-                "重复数组字面量必须是可变长度数组类型。");
+                "重复数组字面量必须是数组类型。");
         }
 
         TypeRef elementType =
             TypeRefInfo.GetArrayElementType(expression.Type);
 
         GenerateExpression(expression.Value);
+
+        if (expression.Type.FixedLength is int fixedLength)
+        {
+            _currentFunction!.Emit(
+                OpCode.ArrayRepeatFixed,
+                expression.Location,
+                TypeRefInfo.GetScalarCode(elementType),
+                fixedLength);
+            return;
+        }
+
         GenerateExpression(expression.Count);
 
         _currentFunction!.Emit(

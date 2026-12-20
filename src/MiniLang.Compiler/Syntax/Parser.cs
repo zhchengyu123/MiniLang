@@ -1,3 +1,4 @@
+using System.Globalization;
 using MiniLang.Core;
 using MiniLang.Compiler.Lexing;
 
@@ -557,9 +558,12 @@ internal sealed class Parser
         {
             Token operatorToken = Advance();
 
+            TypeRef? literalType = Current.LiteralType;
+
             if (Check(TokenKind.IntegerLiteral) &&
-                Current.LiteralType is TypeRef literalType &&
-                TypeRefInfo.IsFixedInteger(literalType) &&
+                (literalType is null ||
+                 literalType == TypeRef.Int ||
+                 TypeRefInfo.IsFixedInteger(literalType)) &&
                 Peek(1).Kind != TokenKind.StarStar)
             {
                 Token literalToken = Advance();
@@ -813,6 +817,12 @@ internal sealed class Parser
     private TypeSyntax ParseType()
     {
         Token token = Current;
+
+        if (token.Kind == TokenKind.LeftBracket)
+        {
+            return ParseFixedArrayType();
+        }
+
         if (token.Kind != TokenKind.TypeKeyword ||
             !TypeRefInfo.TryParseKeyword(token.Text, out TypeRef type))
         {
@@ -844,6 +854,74 @@ internal sealed class Parser
         }
 
         return new TypeSyntax(token.Location, type);
+    }
+
+    private TypeSyntax ParseFixedArrayType()
+    {
+        Token start = Expect(
+            TokenKind.LeftBracket,
+            "固定长度数组类型需要 '['。");
+        Token elementToken = Current;
+
+        if (elementToken.Kind != TokenKind.TypeKeyword ||
+            !TypeRefInfo.TryParseKeyword(
+                elementToken.Text,
+                out TypeRef elementType))
+        {
+            throw Error(
+                elementToken,
+                "固定长度数组需要标量元素类型。");
+        }
+
+        Advance();
+
+        if (elementType.Kind == TypeKind.Void)
+        {
+            throw Error(
+                elementToken,
+                "数组元素类型不能是 void。");
+        }
+
+        Expect(
+            TokenKind.Semicolon,
+            "固定长度数组类型需要 ';'。");
+
+        Token lengthToken = Current;
+
+        if (lengthToken.Kind != TokenKind.IntegerLiteral)
+        {
+            throw Error(
+                lengthToken,
+                "固定长度数组长度必须是非负整数常量。");
+        }
+
+        if (!int.TryParse(
+                lengthToken.Text,
+                NumberStyles.None,
+                CultureInfo.InvariantCulture,
+                out int length))
+        {
+            throw Error(
+                lengthToken,
+                "固定长度数组长度超出支持范围。");
+        }
+
+        Advance();
+
+        Expect(
+            TokenKind.RightBracket,
+            "固定长度数组类型需要 ']'。");
+
+        if (Check(TokenKind.LeftBracket))
+        {
+            throw Error(
+                Current,
+                "暂不支持嵌套数组类型。");
+        }
+
+        return new TypeSyntax(
+            start.Location,
+            TypeRef.FixedArrayOf(elementType, length));
     }
 
     private bool Check(TokenKind kind)

@@ -293,7 +293,7 @@ public sealed class CoreTypesTests
     [Fact]
     public void OpCodeInfo_MapsMnemonicsAndOperandCounts()
     {
-        Assert.Equal(43, OpCodeInfo.All.Count);
+        Assert.Equal(45, OpCodeInfo.All.Count);
         Assert.Equal((byte)0x00, (byte)OpCode.Push);
         Assert.Equal((byte)0x0E, (byte)OpCode.Pow);
         Assert.Equal((byte)0x16, (byte)OpCode.IntToReal);
@@ -303,6 +303,8 @@ public sealed class CoreTypesTests
         Assert.Equal((byte)0x1D, (byte)OpCode.Convert);
         Assert.Equal((byte)0x1E, (byte)OpCode.ArrayNew);
         Assert.Equal((byte)0x2A, (byte)OpCode.ArrayIndexOf);
+        Assert.Equal((byte)0x2B, (byte)OpCode.ArrayNewFixed);
+        Assert.Equal((byte)0x2C, (byte)OpCode.ArrayRepeatFixed);
 
         Assert.Equal(1, OpCodeInfo.OperandCount(OpCode.Push));
         Assert.Equal(0, OpCodeInfo.OperandCount(OpCode.Add));
@@ -315,6 +317,10 @@ public sealed class CoreTypesTests
         Assert.Equal("array_new", OpCodeInfo.GetMnemonic(OpCode.ArrayNew));
         Assert.Equal(2, OpCodeInfo.OperandCount(OpCode.ArrayNew));
         Assert.Equal(1, OpCodeInfo.OperandCount(OpCode.ArrayRepeat));
+        Assert.Equal("array_new_fixed", OpCodeInfo.GetMnemonic(OpCode.ArrayNewFixed));
+        Assert.Equal("array_repeat_fixed", OpCodeInfo.GetMnemonic(OpCode.ArrayRepeatFixed));
+        Assert.Equal(2, OpCodeInfo.OperandCount(OpCode.ArrayNewFixed));
+        Assert.Equal(2, OpCodeInfo.OperandCount(OpCode.ArrayRepeatFixed));
 
         Assert.True(OpCodeInfo.TryParseMnemonic("jump_if_false", out OpCode jump));
         Assert.Equal(OpCode.JumpIfFalse, jump);
@@ -333,6 +339,18 @@ public sealed class CoreTypesTests
             new Instruction(
                 OpCode.ArrayRepeat,
                 TypeRefInfo.GetScalarCode(TypeRef.F64)).ToString());
+        Assert.Equal(
+            "array_new_fixed i32, 3",
+            new Instruction(
+                OpCode.ArrayNewFixed,
+                TypeRefInfo.GetScalarCode(TypeRef.I32),
+                3).ToString());
+        Assert.Equal(
+            "array_repeat_fixed f64, 2",
+            new Instruction(
+                OpCode.ArrayRepeatFixed,
+                TypeRefInfo.GetScalarCode(TypeRef.F64),
+                2).ToString());
     }
 
     [Fact]

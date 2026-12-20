@@ -499,6 +499,14 @@ public sealed class BytecodeTests
                     new Instruction(
                         OpCode.ArrayRepeat,
                         TypeRefInfo.GetScalarCode(TypeRef.String)),
+                    new Instruction(
+                        OpCode.ArrayNewFixed,
+                        TypeRefInfo.GetScalarCode(TypeRef.I32),
+                        0),
+                    new Instruction(
+                        OpCode.ArrayRepeatFixed,
+                        TypeRefInfo.GetScalarCode(TypeRef.String),
+                        0),
                     new Instruction(OpCode.ReturnVoid))
             });
 
@@ -536,6 +544,39 @@ public sealed class BytecodeTests
 
         Assert.Throws<BytecodeValidationException>(
             () => ModuleValidator.Validate(invalidRepeat));
+
+        var invalidFixedElement = new BytecodeModule(
+            50,
+            0,
+            Array.Empty<Value>(),
+            Array.Empty<GlobalInfo>(),
+            new[]
+            {
+                Entry(
+                    new Instruction(
+                        OpCode.ArrayNewFixed,
+                        TypeRefInfo.GetScalarCode(TypeRef.Void),
+                        0),
+                    new Instruction(OpCode.ReturnVoid))
+            });
+
+        Assert.Throws<BytecodeValidationException>(
+            () => ModuleValidator.Validate(invalidFixedElement));
+
+        var invalidFixedRepeat = new BytecodeModule(
+            50,
+            0,
+            Array.Empty<Value>(),
+            Array.Empty<GlobalInfo>(),
+            new[]
+            {
+                Entry(
+                    new Instruction(OpCode.ArrayRepeatFixed, 18, 0),
+                    new Instruction(OpCode.ReturnVoid))
+            });
+
+        Assert.Throws<BytecodeValidationException>(
+            () => ModuleValidator.Validate(invalidFixedRepeat));
 
         var negativeCount = new BytecodeModule(
             50,

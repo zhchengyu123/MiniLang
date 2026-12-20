@@ -13,6 +13,8 @@ namespace MiniLang.Core.Bytecode;
 /// - convert：目标类型编码；
 /// - array_new：元素标量类型编码、元素数量；
 /// - array_repeat：元素标量类型编码；
+/// - array_new_fixed：元素标量类型编码、固定长度；
+/// - array_repeat_fixed：元素标量类型编码、固定长度；
 /// - 其余指令：没有操作数，两个字段必须为 0。
 /// </summary>
 public readonly record struct Instruction(
@@ -52,6 +54,30 @@ public readonly record struct Instruction(
         {
             return "array_repeat " +
                 TypeRefInfo.ToKeyword(repeatElementType);
+        }
+
+        if (Code == OpCode.ArrayNewFixed &&
+            TypeRefInfo.TryGetScalarType(
+                Operand1,
+                out TypeRef fixedElementType) &&
+            TypeRefInfo.IsValueType(fixedElementType))
+        {
+            return "array_new_fixed " +
+                TypeRefInfo.ToKeyword(fixedElementType) +
+                ", " +
+                Operand2;
+        }
+
+        if (Code == OpCode.ArrayRepeatFixed &&
+            TypeRefInfo.TryGetScalarType(
+                Operand1,
+                out TypeRef fixedRepeatElementType) &&
+            TypeRefInfo.IsValueType(fixedRepeatElementType))
+        {
+            return "array_repeat_fixed " +
+                TypeRefInfo.ToKeyword(fixedRepeatElementType) +
+                ", " +
+                Operand2;
         }
 
         if (!OpCodeInfo.TryGetDefinition(Code, out OpCodeDefinition definition))

@@ -333,6 +333,28 @@ public static class MiniLangDisassembler
                         ? TypeRefInfo.ToKeyword(repeatElementType)
                         : "?invalid-type?"),
 
+            OpCode.ArrayNewFixed =>
+                mnemonic + " " +
+                (TypeRefInfo.TryGetScalarType(
+                    instruction.Operand1,
+                    out TypeRef fixedNewElementType)
+                        ? TypeRefInfo.ToKeyword(fixedNewElementType)
+                        : "?invalid-type?") +
+                ", " +
+                instruction.Operand2.ToString(
+                    CultureInfo.InvariantCulture),
+
+            OpCode.ArrayRepeatFixed =>
+                mnemonic + " " +
+                (TypeRefInfo.TryGetScalarType(
+                    instruction.Operand1,
+                    out TypeRef fixedRepeatElementType)
+                        ? TypeRefInfo.ToKeyword(fixedRepeatElementType)
+                        : "?invalid-type?") +
+                ", " +
+                instruction.Operand2.ToString(
+                    CultureInfo.InvariantCulture),
+
             _ => mnemonic
         };
     }

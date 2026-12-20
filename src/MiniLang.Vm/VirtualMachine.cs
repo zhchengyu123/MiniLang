@@ -313,8 +313,16 @@ public sealed class VirtualMachine
                 ExecuteArrayNew(frame, instruction);
                 break;
 
+            case OpCode.ArrayNewFixed:
+                ExecuteArrayNewFixed(frame, instruction);
+                break;
+
             case OpCode.ArrayRepeat:
                 ExecuteArrayRepeat(frame, instruction);
+                break;
+
+            case OpCode.ArrayRepeatFixed:
+                ExecuteArrayRepeatFixed(frame, instruction);
                 break;
 
             case OpCode.ArrayLen:
@@ -1060,6 +1068,43 @@ public sealed class VirtualMachine
         Push(Value.FromArray(array));
     }
 
+    private void ExecuteArrayNewFixed(
+        CallFrame frame,
+        Instruction instruction)
+    {
+        TypeRef elementType = GetArrayElementTypeOperand(
+            instruction.Operand1);
+        int length = instruction.Operand2;
+
+        if (_options.MaxArrayLength is int maxArrayLength &&
+            length > maxArrayLength)
+        {
+            throw RuntimeError(
+                "数组长度 " + length +
+                " 超过最大数组长度 " + maxArrayLength + "。");
+        }
+
+        Value[] values = PopArguments(frame, length);
+
+        foreach (Value value in values)
+        {
+            EnsureArrayElementType(
+                value,
+                elementType,
+                "固定长度数组元素");
+        }
+
+        var array = new ArrayValue(
+            TypeRef.FixedArrayOf(elementType, length));
+
+        for (int index = 0; index < values.Length; index++)
+        {
+            array.Set(index, values[index]);
+        }
+
+        Push(Value.FromArray(array));
+    }
+
     private void ExecuteArrayRepeat(
         CallFrame frame,
         Instruction instruction)
@@ -1106,6 +1151,41 @@ public sealed class VirtualMachine
         for (int index = 0; index < count; index++)
         {
             array.Add(elementValue);
+        }
+
+        Push(Value.FromArray(array));
+    }
+
+    private void ExecuteArrayRepeatFixed(
+        CallFrame frame,
+        Instruction instruction)
+    {
+        EnsureStack(frame, 1);
+        Value elementValue = Pop(frame);
+
+        TypeRef elementType = GetArrayElementTypeOperand(
+            instruction.Operand1);
+        int length = instruction.Operand2;
+
+        if (_options.MaxArrayLength is int maxArrayLength &&
+            length > maxArrayLength)
+        {
+            throw RuntimeError(
+                "数组长度 " + length +
+                " 超过最大数组长度 " + maxArrayLength + "。");
+        }
+
+        EnsureArrayElementType(
+            elementValue,
+            elementType,
+            "数组重复元素");
+
+        var array = new ArrayValue(
+            TypeRef.FixedArrayOf(elementType, length));
+
+        for (int index = 0; index < length; index++)
+        {
+            array.Set(index, elementValue);
         }
 
         Push(Value.FromArray(array));
