@@ -28,6 +28,11 @@ internal enum TokenKind
     ResultType,
     TypeOf,
     Import,
+    Struct,
+    Class,
+    New,
+    Null,
+    This,
 
     // 运算符与标点
     Plus,

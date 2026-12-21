@@ -57,6 +57,9 @@ internal sealed class FunctionContext
     public List<ReturnRecord> ValueReturns { get; } = new();
 
     public List<SourceLocation> BareReturns { get; } = new();
+
+    /// <summary>实例方法绑定时指向隐藏接收者参数；普通函数和匿名函数为 null。</summary>
+    public LocalVariableSymbol? ThisVariable { get; set; }
 }
 
 /// <summary>为函数参数和局部变量分配唯一槽位名称。</summary>

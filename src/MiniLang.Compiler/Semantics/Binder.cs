@@ -43,6 +43,11 @@ internal sealed partial class Binder
 
     private readonly List<GlobalVariableSymbol> _globals = new();
 
+    private readonly List<TypeSymbol> _types = new();
+
+    private readonly Dictionary<string, TypeSymbol> _typesByCanonicalName =
+        new(StringComparer.Ordinal);
+
     private readonly Dictionary<int, HashSet<int>> _callEdges = new();
 
     private readonly Queue<PendingGenericSpecialization>
@@ -89,8 +94,28 @@ internal sealed partial class Binder
 
     public IReadOnlyList<GlobalVariableSymbol> Globals => _globals;
 
+    public IReadOnlyList<TypeSymbol> Types => _types;
+
+    public TypeSymbol? FindTypeSymbol(TypeRef type)
+    {
+        ArgumentNullException.ThrowIfNull(type);
+
+        if (!type.IsUserType ||
+            type.UserTypeName is null)
+        {
+            return null;
+        }
+
+        return _typesByCanonicalName.TryGetValue(
+            type.UserTypeName,
+            out TypeSymbol? symbol)
+            ? symbol
+            : null;
+    }
+
     public void Bind()
     {
+        PrepareTypes();
         PrepareFunctions();
 
         var scriptContext = new FunctionContext(
@@ -115,6 +140,9 @@ internal sealed partial class Binder
                         case ImportDeclaration:
                             break;
 
+                        case TypeDeclaration:
+                            break;
+
                         case FunctionDeclaration function:
                             if (function.TypeParameters.Count > 0)
                             {
@@ -133,7 +161,7 @@ internal sealed partial class Binder
                             {
                                 throw Error(
                                     statement.Location,
-                                    "导入模块只允许函数声明、全局变量声明和 import，不能包含顶层执行语句。");
+                                    "导入模块只允许类型声明、函数声明、全局变量声明和 import，不能包含顶层执行语句。");
                             }
 
                             BindStatement(statement.Statement);
@@ -151,6 +179,7 @@ internal sealed partial class Binder
             _context = null;
         }
 
+        BindMethodBodies();
         BindPendingGenericSpecializations();
         CheckRecursionRules();
         ValidateOverloadSignatures();

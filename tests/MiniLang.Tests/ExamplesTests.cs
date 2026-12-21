@@ -79,6 +79,10 @@ public sealed class ExamplesTests
             "exceptions.ml",
             "true\npanicValue\ntrue\nbefore panic\nrecovered\ndefer one\n" +
             "after\ncleanup\n5\n"
+        ),
+        (
+            "structs_classes.ml",
+            "5\n10\n2\n10\nAda\n31\ntrue\ntrue\n0\n7\n9\n"
         )
     ];
 

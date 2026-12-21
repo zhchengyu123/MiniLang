@@ -24,12 +24,15 @@ MiniLangCompiler.Compile
   - 词法器、解析器、模块加载器和 Binder 共用该入口。
 - `Semantics/Symbols.cs`
   - 函数、局部变量、全局变量符号；
-  - 符号保存函数 ID、槽位、返回类型推断状态等绑定结果。
+  - `TypeSymbol`、`FieldSymbol` 表示用户 struct/class 及其字段；
+  - 函数符号保存函数 ID、槽位、返回类型推断状态，以及实例方法的所属类型、
+    方法声明和隐藏接收者信息。
 - `Semantics/BindingContext.cs`
   - `FunctionContext`、`LocalScope`、`SlotAllocator`、`ReturnRecord`、
-    `VariableAccess` 等函数体分析状态。
+    `VariableAccess` 等函数体分析状态，以及实例方法的隐藏 `this` 参数。
 - `Semantics/GenericBinding.cs`
-  - `ModuleBinding`、`GenericFunctionTemplate`、`GenericVisibility`、
+  - `ModuleBinding`（含模块导出的函数、全局变量和用户类型）、
+    `GenericFunctionTemplate`、`GenericVisibility`、
     `PendingGenericSpecialization` 等泛型绑定模型。
 - `Semantics/CompilerIntrinsics.cs`
   - 数组、Result 和异常内建函数的统一登记表；
@@ -44,6 +47,10 @@ MiniLangCompiler.Compile
   - `Binder.Expressions.cs`：表达式、数组字面量和字面量绑定；
   - `Binder.References.cs`：标识符引用、内置函数值和重载签名查询；
   - `Binder.Calls.cs`：函数调用、间接调用和实参绑定；
+  - `Binder.Types.cs`：用户类型预声明、字段/方法签名解析、模块限定类型
+    解析、struct 值循环检查、实例方法 FunctionSymbol 准备和方法体绑定；
+  - `Binder.Members.cs`：字段访问、实例方法调用、`new`/`null`/`this`、
+    方法实参和字段赋值绑定；
   - `Binder.Generics.cs`：泛型调用推导、类型统一和单态化登记；
   - `Binder.Intrinsics.cs`：数组/Result/异常内建函数的类型检查；
   - `Binder.Modules.cs`：模块成员可见性、导入解析和调用图；
@@ -63,6 +70,8 @@ MiniLangCompiler.Compile
 - `VirtualMachine.RuntimeStack.cs`：局部变量、全局变量和操作数栈；
 - `VirtualMachine.Calls.cs`：用户函数、内置函数、间接调用和返回；
 - `VirtualMachine.Exceptions.cs`：defer 列表、panic 展开、recover 和默认值；
+- `VirtualMachine.Objects.cs`：struct/class 构造、默认值、字段读写、
+  null 访问 panic 检查和内部 struct 引用指令；
 - `VirtualMachine.Diagnostics.cs`：跟踪输出、运行时错误和调用栈。
 
 独立组件：
@@ -78,13 +87,15 @@ MiniLangCompiler.Compile
   - `TestCompiler`：编译、执行、错误断言辅助；
   - `TestWorkspace`：模块测试和示例测试共用的临时目录。
 - 语义相关测试按主题拆分，例如 `GenericTests.cs`、`ResultTests.cs`、
-  `ExceptionTests.cs`、`ModuleTests.cs`；
+  `ExceptionTests.cs`、`ModuleTests.cs`、`StructClassTests.cs`；
 - `CompilerStructureTests.cs` 校验编译器内建表和保留名的唯一性。
 
 ## 当前边界
 
-这次结构拆分保持语言和字节码行为不变，主要目标是缩小单个文件、提取独立
-组件和统一内建登记。仍有一些后续演进空间：
+最近的结构拆分保持语言和字节码行为不变，主要目标是缩小单个文件、提取独立
+组件和统一内建登记。当前用户类型由 Binder 在编译期解析字段布局和方法，
+字节码只保存类型名、struct/class 标签和字段下标；方法编译为带隐藏接收者
+参数的普通函数。仍有一些后续演进空间：
 
 - AST 上仍保留绑定注解供代码生成读取；本次只统一了
   `CallExpression.Intrinsic` 的编译器内建注解，完整的独立 Bound AST 仍是
@@ -96,3 +107,6 @@ MiniLangCompiler.Compile
   这些阶段提取成有明确输入/输出模型的服务。
 - `ModuleLoader` 和 `CodeGenerator` 已经是独立类，后续可在需要时再按语句、
   表达式、数组和异常指令继续拆分。
+- 用户类型的字段布局、方法表和默认值信息目前不由字节码序列化；进入
+  运行时的默认值由编译器生成。若未来需要跨模块/跨工具共享完整类型布局，
+  可以引入独立的类型元数据段。

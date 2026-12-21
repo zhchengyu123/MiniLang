@@ -28,6 +28,8 @@ internal sealed partial class AssemblyParser
     private readonly List<AssemblyFunction> _functions = new();
     private readonly Dictionary<string, int> _functionIndexes =
         new(StringComparer.Ordinal);
+    private readonly Dictionary<string, TypeRef> _declaredTypes =
+        new(StringComparer.Ordinal);
 
     private int _precision = RealContext.DefaultPrecision;
     private bool _hasPrecision;
@@ -127,6 +129,10 @@ internal sealed partial class AssemblyParser
 
                 case ".file":
                     ParseFile(line);
+                    return;
+
+                case ".type":
+                    ParseTypeDeclaration(line);
                     return;
 
                 case ".const":
@@ -317,6 +323,107 @@ internal sealed partial class AssemblyParser
             directive.Column));
     }
 
+    private void ParseTypeDeclaration(AssemblySourceLine line)
+    {
+        if (_functionsStarted)
+        {
+            throw Error(
+                line.LineNumber,
+                line.Tokens[0].Column,
+                ".type 必须位于第一个 .func 之前。");
+        }
+
+        IReadOnlyList<AssemblyToken> tokens = line.Tokens;
+        int lineNumber = line.LineNumber;
+        int index = 1;
+        string name = ParseQualifiedName(
+            tokens,
+            ref index,
+            lineNumber,
+            ".type 需要类型名。");
+
+        if (!TypeRefInfo.IsValidUserTypeName(name))
+        {
+            throw Error(
+                lineNumber,
+                TokenAt(tokens, index - 1).Column,
+                "用户类型名 '" + name + "' 无效。");
+        }
+
+        AssemblyToken kindToken = Expect(
+            tokens,
+            ref index,
+            AssemblyTokenKind.Identifier,
+            lineNumber,
+            ".type 需要 struct 或 class。");
+        TypeRef type;
+
+        if (kindToken.Text == "struct")
+        {
+            type = TypeRef.StructOf(name);
+        }
+        else if (kindToken.Text == "class")
+        {
+            type = TypeRef.ClassOf(name);
+        }
+        else
+        {
+            throw Error(
+                lineNumber,
+                kindToken.Column,
+                ".type 需要 struct 或 class。");
+        }
+
+        EnsureEndOfLine(tokens, index, lineNumber);
+
+        if (_declaredTypes.ContainsKey(name))
+        {
+            throw Error(
+                lineNumber,
+                tokens[1].Column,
+                "类型 '" + name + "' 重复声明。");
+        }
+
+        _declaredTypes.Add(name, type);
+    }
+
+    private string ParseQualifiedName(
+        IReadOnlyList<AssemblyToken> tokens,
+        ref int index,
+        int lineNumber,
+        string message)
+    {
+        AssemblyToken first = Expect(
+            tokens,
+            ref index,
+            AssemblyTokenKind.Identifier,
+            lineNumber,
+            message);
+        string name = first.Text;
+
+        if (TokenAt(tokens, index).Kind == AssemblyTokenKind.Dot)
+        {
+            index++;
+            AssemblyToken second = Expect(
+                tokens,
+                ref index,
+                AssemblyTokenKind.Identifier,
+                lineNumber,
+                "'.' 后需要类型名。");
+            name += "." + second.Text;
+        }
+
+        if (TokenAt(tokens, index).Kind == AssemblyTokenKind.Dot)
+        {
+            throw Error(
+                lineNumber,
+                TokenAt(tokens, index).Column,
+                "类型名最多只能包含一个模块限定。");
+        }
+
+        return name;
+    }
+
     private void FinalizeHeader(int line, int column)
     {
         if (_headerFinalized)
@@ -397,6 +504,7 @@ internal sealed partial class AssemblyParser
                 case ".file":
                 case ".const":
                 case ".global":
+                case ".type":
                     throw Error(
                         line.LineNumber,
                         first.Column,
@@ -777,7 +885,8 @@ internal sealed partial class AssemblyParser
         AssemblyInstruction instruction;
 
         if (code == OpCode.LoadOuter ||
-            code == OpCode.StoreOuter)
+            code == OpCode.StoreOuter ||
+            code == OpCode.ReferenceOuter)
         {
             int index = 1;
             AssemblyToken depthToken = Expect(
@@ -813,6 +922,28 @@ internal sealed partial class AssemblyParser
                 argumentCount: slot,
                 argumentCountColumn: slotToken.Column,
                 firstNumber: depth);
+        }
+        else if (code == OpCode.LoadField ||
+                 code == OpCode.StoreField ||
+                 code == OpCode.SetStructField ||
+                 code == OpCode.SetReferenceField)
+        {
+            int index = 1;
+            AssemblyToken fieldToken = Expect(
+                tokens,
+                ref index,
+                AssemblyTokenKind.Number,
+                lineNumber,
+                "字段指令需要非负字段下标。");
+            int fieldIndex = ParseNonNegativeInt(
+                fieldToken,
+                lineNumber,
+                "字段指令需要非负字段下标。");
+            EnsureEndOfLine(tokens, index, lineNumber);
+            instruction = new AssemblyInstruction(
+                code,
+                lineNumber,
+                firstNumber: fieldIndex);
         }
         else if (code == OpCode.CallIndirect ||
                  code == OpCode.Defer)
@@ -1094,6 +1225,7 @@ internal sealed partial class AssemblyParser
 
             case OpCode.LoadLocal:
             case OpCode.StoreLocal:
+            case OpCode.ReferenceLocal:
                 return new Instruction(
                     instruction.Code,
                     ResolveLocal(function, instruction));
@@ -1101,6 +1233,7 @@ internal sealed partial class AssemblyParser
             case OpCode.LoadGlobal:
             case OpCode.StoreGlobal:
             case OpCode.InitGlobal:
+            case OpCode.ReferenceGlobal:
                 return new Instruction(
                     instruction.Code,
                     ResolveGlobal(instruction));
@@ -1167,6 +1300,7 @@ internal sealed partial class AssemblyParser
 
             case OpCode.LoadOuter:
             case OpCode.StoreOuter:
+            case OpCode.ReferenceOuter:
                 return new Instruction(
                     instruction.Code,
                     instruction.FirstNumber ??
@@ -1175,6 +1309,29 @@ internal sealed partial class AssemblyParser
                         instruction.SymbolColumn,
                         "外层变量指令缺少深度。"),
                     instruction.ArgumentCount);
+
+            case OpCode.LoadField:
+            case OpCode.StoreField:
+            case OpCode.SetStructField:
+            case OpCode.SetReferenceField:
+                return new Instruction(
+                    instruction.Code,
+                    instruction.FirstNumber ??
+                    throw Error(
+                        instruction.Line,
+                        instruction.SymbolColumn,
+                        "字段指令缺少字段下标。"));
+
+            case OpCode.NewObject:
+                return new Instruction(
+                    instruction.Code,
+                    ResolveTypeConstant(instruction),
+                    instruction.ArgumentCount);
+
+            case OpCode.DefaultValue:
+                return new Instruction(
+                    instruction.Code,
+                    ResolveTypeConstant(instruction));
 
             case OpCode.Convert:
             {
@@ -1312,6 +1469,36 @@ internal sealed partial class AssemblyParser
         return index;
     }
 
+    private int ResolveTypeConstant(
+        AssemblyInstruction instruction)
+    {
+        int index = ResolveConstant(instruction);
+        Value descriptor = _constants[index].Value;
+
+        if (!descriptor.IsType)
+        {
+            throw Error(
+                instruction.Line,
+                instruction.SymbolColumn,
+                "指令需要 type 类型常量，实际为 '" +
+                instruction.SymbolName + "'。");
+        }
+
+        TypeRef type = descriptor.AsType();
+
+        if (!TypeRefInfo.IsValid(type) ||
+            TypeRefInfo.ContainsTypeParameter(type) ||
+            TypeRefInfo.ContainsUserTypeReference(type))
+        {
+            throw Error(
+                instruction.Line,
+                instruction.SymbolColumn,
+                "指令的类型常量无效。");
+        }
+
+        return index;
+    }
+
     private int ResolveConstant(AssemblyInstruction instruction)
     {
         string name = instruction.SymbolName!;
@@ -1438,6 +1625,30 @@ internal sealed partial class AssemblyParser
     {
         AssemblyToken token = TokenAt(tokens, index);
 
+        if (token.Kind == AssemblyTokenKind.Ampersand)
+        {
+            index++;
+            TypeRef targetType = ParseType(
+                tokens,
+                ref index,
+                lineNumber,
+                allowVoid: false,
+                context + "引用目标",
+                context + "引用类型需要目标类型。");
+
+            try
+            {
+                return TypeRef.ReferenceOf(targetType);
+            }
+            catch (ArgumentException exception)
+            {
+                throw Error(
+                    lineNumber,
+                    token.Column,
+                    "引用类型无效：" + exception.Message);
+            }
+        }
+
         if (token.Kind == AssemblyTokenKind.Identifier &&
             token.Text == "fn")
         {
@@ -1537,6 +1748,30 @@ internal sealed partial class AssemblyParser
                     lineNumber,
                     context);
             }
+            else if (elementToken.Kind == AssemblyTokenKind.Identifier &&
+                     !TypeRefInfo.TryParseKeyword(
+                         elementToken.Text,
+                         out _))
+            {
+                string name = ParseQualifiedName(
+                    tokens,
+                    ref index,
+                    lineNumber,
+                    "固定长度数组需要元素类型。");
+
+                if (!_declaredTypes.TryGetValue(
+                        name,
+                        out TypeRef? declaredType))
+                {
+                    throw Error(
+                        lineNumber,
+                        elementToken.Column,
+                        context + "引用了未声明的用户类型 '" +
+                        name + "'。");
+                }
+
+                elementType = declaredType;
+            }
             else if (elementToken.Kind != AssemblyTokenKind.Identifier)
             {
                 throw Error(
@@ -1594,6 +1829,48 @@ internal sealed partial class AssemblyParser
             }
 
             return TypeRef.FixedArrayOf(elementType, length);
+        }
+
+        if (token.Kind == AssemblyTokenKind.Identifier &&
+            !TypeRefInfo.TryParseKeyword(token.Text, out _))
+        {
+            string name = ParseQualifiedName(
+                tokens,
+                ref index,
+                lineNumber,
+                missingMessage);
+
+            if (!_declaredTypes.TryGetValue(name, out TypeRef? userType))
+            {
+                throw Error(
+                    lineNumber,
+                    token.Column,
+                    context + "引用了未声明的用户类型 '" + name + "'。");
+            }
+
+            if (TokenAt(tokens, index).Kind ==
+                AssemblyTokenKind.LeftBracket)
+            {
+                index++;
+                Expect(
+                    tokens,
+                    ref index,
+                    AssemblyTokenKind.RightBracket,
+                    lineNumber,
+                    "数组类型需要 '[]'。");
+                userType = TypeRef.DynamicArrayOf(userType);
+
+                if (TokenAt(tokens, index).Kind ==
+                    AssemblyTokenKind.LeftBracket)
+                {
+                    throw Error(
+                        lineNumber,
+                        TokenAt(tokens, index).Column,
+                        "暂不支持嵌套数组类型。");
+                }
+            }
+
+            return userType;
         }
 
         if (token.Kind != AssemblyTokenKind.Identifier)

@@ -17,6 +17,26 @@ internal sealed partial class Binder
     {
         if (expression.Qualifier is not null)
         {
+            if (TryResolveImportedModule(
+                    expression.Qualifier,
+                    out _))
+            {
+                return BindQualifiedCallExpression(
+                    expression,
+                    expectedType);
+            }
+
+            VariableAccess? receiver =
+                LookupVariable(expression.Qualifier);
+
+            if (receiver is not null)
+            {
+                return BindInstanceMethodCallExpression(
+                    expression,
+                    receiver.Value);
+            }
+
+            // 既不是导入模块也不是变量时，沿用模块解析的错误。
             return BindQualifiedCallExpression(
                 expression,
                 expectedType);

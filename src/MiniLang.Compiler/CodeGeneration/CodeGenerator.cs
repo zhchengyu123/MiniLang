@@ -135,12 +135,19 @@ internal sealed class CodeGenerator
             }
             else
             {
-                FunctionDeclaration declaration =
-                    symbol.Declaration ??
-                    throw new InvalidOperationException(
-                        "用户函数缺少函数声明节点。");
+                if (symbol.MethodDeclaration is MethodDeclaration method)
+                {
+                    GenerateStatement(method.Body);
+                }
+                else
+                {
+                    FunctionDeclaration declaration =
+                        symbol.Declaration ??
+                        throw new InvalidOperationException(
+                            "用户函数缺少函数声明节点。");
 
-                GenerateStatement(declaration.Body);
+                    GenerateStatement(declaration.Body);
+                }
             }
 
             AppendReturnFallback(symbol, isEntryFunction);
@@ -176,6 +183,7 @@ internal sealed class CodeGenerator
                 {
                     case ImportDeclaration:
                     case FunctionDeclaration:
+                    case TypeDeclaration:
                         break;
 
                     case GlobalVariableDeclaration global:
@@ -199,6 +207,7 @@ internal sealed class CodeGenerator
             {
                 case ImportDeclaration:
                 case FunctionDeclaration:
+                case TypeDeclaration:
                     break;
 
                 case GlobalVariableDeclaration global:
@@ -333,7 +342,9 @@ internal sealed class CodeGenerator
         if (type.IsFunction ||
             type.IsResult ||
             type.IsError ||
-            type.IsPanicValue)
+            type.IsPanicValue ||
+            type.IsUserType ||
+            type.IsReference)
         {
             return true;
         }
@@ -434,6 +445,10 @@ internal sealed class CodeGenerator
 
             case IndexAssignmentStatement indexAssignment:
                 GenerateIndexAssignmentStatement(indexAssignment);
+                break;
+
+            case MemberAssignmentStatement memberAssignment:
+                GenerateMemberAssignmentStatement(memberAssignment);
                 break;
 
             case ExpressionStatement expressionStatement:
@@ -610,6 +625,20 @@ internal sealed class CodeGenerator
     private void GenerateAssignmentStatement(
         AssignmentStatement statement)
     {
+        if (statement.Field is FieldSymbol field)
+        {
+            VariableSymbol receiver = statement.FieldReceiver ??
+                throw new InvalidOperationException(
+                    "字段赋值缺少接收者变量。");
+            GenerateFieldVariableAssignment(
+                receiver,
+                statement.FieldReceiverCaptureDepth,
+                field,
+                statement.Value,
+                statement.Location);
+            return;
+        }
+
         VariableSymbol target =
             statement.Target ??
             throw new InvalidOperationException(
@@ -707,6 +736,26 @@ internal sealed class CodeGenerator
                 GenerateIndexExpression(index);
                 break;
 
+            case MemberAccessExpression access:
+                GenerateMemberAccessExpression(access);
+                break;
+
+            case MemberCallExpression call:
+                GenerateMemberCallExpression(call);
+                break;
+
+            case NewExpression creation:
+                GenerateNewExpression(creation);
+                break;
+
+            case NullLiteralExpression nullLiteral:
+                EmitDefaultValue(nullLiteral.Type, nullLiteral.Location);
+                break;
+
+            case ThisExpression thisExpression:
+                GenerateThisExpression(thisExpression);
+                break;
+
             default:
                 throw new InvalidOperationException(
                     "未知的表达式节点。");
@@ -746,6 +795,22 @@ internal sealed class CodeGenerator
     private void GenerateIdentifierExpression(
         IdentifierExpression expression)
     {
+        if (expression.Field is FieldSymbol field)
+        {
+            VariableSymbol receiver = expression.FieldReceiver ??
+                throw new InvalidOperationException(
+                    "字段访问缺少接收者变量。");
+            EmitLoadVariable(
+                receiver,
+                expression.FieldReceiverCaptureDepth,
+                expression.Location);
+            _currentFunction!.Emit(
+                OpCode.LoadField,
+                expression.Location,
+                field.Index);
+            return;
+        }
+
         if (expression.Symbol is VariableSymbol symbol)
         {
             EmitLoadVariable(
@@ -775,6 +840,357 @@ internal sealed class CodeGenerator
 
         throw new InvalidOperationException(
             "标识符没有绑定变量或函数符号。");
+    }
+
+    private void GenerateThisExpression(ThisExpression expression)
+    {
+        VariableSymbol receiver = expression.Receiver ??
+            throw new InvalidOperationException(
+                "this 表达式缺少接收者符号。");
+        EmitLoadVariable(receiver, 0, expression.Location);
+
+        if (_currentFunction!.Symbol.OwnerType is { IsStruct: true })
+        {
+            _currentFunction.Emit(
+                OpCode.LoadReference,
+                expression.Location);
+        }
+    }
+
+    private void GenerateMemberAccessExpression(
+        MemberAccessExpression expression)
+    {
+        FieldSymbol field = expression.Field ??
+            throw new InvalidOperationException(
+                "字段访问缺少字段符号。");
+        GenerateExpression(expression.Target);
+        _currentFunction!.Emit(
+            OpCode.LoadField,
+            expression.Location,
+            field.Index);
+    }
+
+    private void GenerateNewExpression(NewExpression expression)
+    {
+        TypeSymbol symbol = expression.Symbol ??
+            throw new InvalidOperationException(
+                "new 表达式缺少类型符号。");
+
+        for (int index = 0; index < symbol.Fields.Count; index++)
+        {
+            FieldSymbol field = symbol.Fields[index];
+
+            if (index < expression.Arguments.Count)
+            {
+                Expression argument = expression.Arguments[index];
+                GenerateExpression(argument);
+                EmitConversion(
+                    argument.Type,
+                    field.Type,
+                    argument.Location);
+            }
+            else
+            {
+                EmitDefaultValue(
+                    field.Type,
+                    expression.Location);
+            }
+        }
+
+        int typeConstant = _constants.Add(
+            Value.FromType(symbol.Type));
+        _currentFunction!.Emit(
+            OpCode.NewObject,
+            expression.Location,
+            typeConstant,
+            symbol.Fields.Count);
+    }
+
+    private void EmitDefaultValue(
+        TypeRef type,
+        SourceLocation location)
+    {
+        if (type.IsUserStruct)
+        {
+            TypeSymbol symbol = _binder.FindTypeSymbol(type) ??
+                throw new InvalidOperationException(
+                    "默认值缺少 struct 类型信息。");
+
+            foreach (FieldSymbol field in symbol.Fields)
+            {
+                EmitDefaultValue(field.Type, location);
+            }
+
+            int typeConstant = _constants.Add(
+                Value.FromType(type));
+            _currentFunction!.Emit(
+                OpCode.NewObject,
+                location,
+                typeConstant,
+                symbol.Fields.Count);
+            return;
+        }
+
+        if (type.IsArray)
+        {
+            TypeRef elementType =
+                TypeRefInfo.GetArrayElementType(type);
+            int length = type.FixedLength ?? 0;
+
+            if (type.FixedLength is not null)
+            {
+                for (int index = 0; index < length; index++)
+                {
+                    EmitDefaultValue(elementType, location);
+                }
+            }
+
+            if (RequiresTypedArrayElement(elementType))
+            {
+                int typeConstant = _constants.Add(
+                    Value.FromType(elementType));
+
+                if (type.FixedLength is not null)
+                {
+                    _currentFunction!.Emit(
+                        OpCode.ArrayNewFixedTyped,
+                        location,
+                        typeConstant,
+                        length);
+                }
+                else
+                {
+                    _currentFunction!.Emit(
+                        OpCode.ArrayNewTyped,
+                        location,
+                        typeConstant,
+                        0);
+                }
+
+                return;
+            }
+
+            if (type.FixedLength is not null)
+            {
+                _currentFunction!.Emit(
+                    OpCode.ArrayNewFixed,
+                    location,
+                    TypeRefInfo.GetScalarCode(elementType),
+                    length);
+            }
+            else
+            {
+                _currentFunction!.Emit(
+                    OpCode.ArrayNew,
+                    location,
+                    TypeRefInfo.GetScalarCode(elementType),
+                    0);
+            }
+
+            return;
+        }
+
+        if (type.IsReference)
+        {
+            throw new InvalidOperationException(
+                "内部引用类型不能生成默认值。");
+        }
+
+        int constant = _constants.Add(Value.FromType(type));
+        _currentFunction!.Emit(
+            OpCode.DefaultValue,
+            location,
+            constant);
+    }
+
+    private void GenerateVariableMethodReceiver(
+        FunctionSymbol method,
+        VariableSymbol receiver,
+        int captureDepth,
+        SourceLocation location)
+    {
+        TypeSymbol owner = method.OwnerType ??
+            throw new InvalidOperationException(
+                "实例方法缺少所属类型。");
+
+        if (owner.IsStruct)
+        {
+            EmitCreateReference(receiver, captureDepth, location);
+            return;
+        }
+
+        EmitLoadVariable(receiver, captureDepth, location);
+        _currentFunction!.Emit(
+            OpCode.CheckNotNull,
+            location);
+    }
+
+    private void GenerateMethodArguments(
+        FunctionSymbol method,
+        IReadOnlyList<Expression> arguments,
+        SourceLocation location)
+    {
+        if (arguments.Count != method.SourceParameterCount)
+        {
+            throw new InvalidOperationException(
+                "方法调用实参数量与绑定后的形参数量不一致。");
+        }
+
+        for (int index = 0; index < arguments.Count; index++)
+        {
+            Expression argument = arguments[index];
+            TypeRef parameterType = method.ParameterTypes[
+                index + method.ReceiverParameterCount];
+            GenerateExpression(argument);
+            EmitConversion(
+                argument.Type,
+                parameterType,
+                argument.Location);
+        }
+    }
+
+    private void GenerateMemberCallExpression(
+        MemberCallExpression expression)
+    {
+        FunctionSymbol method = expression.Method ??
+            throw new InvalidOperationException(
+                "成员方法调用缺少方法符号。");
+        TypeSymbol owner = method.OwnerType ??
+            throw new InvalidOperationException(
+                "成员方法调用缺少所属类型。");
+
+        if (owner.IsStruct)
+        {
+            if (expression.Target is ThisExpression thisExpression &&
+                thisExpression.Receiver is LocalVariableSymbol receiver)
+            {
+                EmitLoadVariable(
+                    receiver,
+                    0,
+                    expression.Location);
+            }
+            else if (expression.Target is IdentifierExpression identifier &&
+                     identifier.Field is null &&
+                     identifier.Symbol is VariableSymbol receiverVariable)
+            {
+                EmitCreateReference(
+                    receiverVariable,
+                    identifier.CaptureDepth,
+                    expression.Location);
+            }
+            else
+            {
+                throw new InvalidOperationException(
+                    "struct 方法调用的接收者不受支持。");
+            }
+        }
+        else
+        {
+            GenerateExpression(expression.Target);
+            _currentFunction!.Emit(
+                OpCode.CheckNotNull,
+                expression.Location);
+        }
+
+        GenerateMethodArguments(
+            method,
+            expression.Arguments,
+            expression.Location);
+        _currentFunction!.Emit(
+            OpCode.Call,
+            expression.Location,
+            method.FunctionId,
+            method.ParameterTypes.Count);
+    }
+
+    private void GenerateFieldVariableAssignment(
+        VariableSymbol receiver,
+        int captureDepth,
+        FieldSymbol field,
+        Expression value,
+        SourceLocation location)
+    {
+        if (field.Owner.IsClass)
+        {
+            EmitLoadVariable(receiver, captureDepth, location);
+            GenerateExpression(value);
+            EmitConversion(
+                value.Type,
+                field.Type,
+                value.Location);
+            _currentFunction!.Emit(
+                OpCode.StoreField,
+                location,
+                field.Index);
+            return;
+        }
+
+        EmitLoadVariable(receiver, captureDepth, location);
+        GenerateExpression(value);
+        EmitConversion(
+            value.Type,
+            field.Type,
+            value.Location);
+        _currentFunction!.Emit(
+            OpCode.SetStructField,
+            location,
+            field.Index);
+        EmitStoreVariable(receiver, captureDepth, location);
+    }
+
+    private void GenerateMemberAssignmentStatement(
+        MemberAssignmentStatement statement)
+    {
+        FieldSymbol field = statement.Field ??
+            throw new InvalidOperationException(
+                "成员赋值缺少字段符号。");
+
+        if (field.Owner.IsClass)
+        {
+            GenerateExpression(statement.Target.Target);
+            GenerateExpression(statement.Value);
+            EmitConversion(
+                statement.Value.Type,
+                field.Type,
+                statement.Value.Location);
+            _currentFunction!.Emit(
+                OpCode.StoreField,
+                statement.Location,
+                field.Index);
+            return;
+        }
+
+        if (statement.Target.Target is ThisExpression thisExpression &&
+            thisExpression.Receiver is LocalVariableSymbol receiver)
+        {
+            EmitLoadVariable(receiver, 0, statement.Location);
+            GenerateExpression(statement.Value);
+            EmitConversion(
+                statement.Value.Type,
+                field.Type,
+                statement.Value.Location);
+            _currentFunction!.Emit(
+                OpCode.SetReferenceField,
+                statement.Location,
+                field.Index);
+            return;
+        }
+
+        if (statement.Target.Target is IdentifierExpression identifier &&
+            identifier.Field is null &&
+            identifier.Symbol is VariableSymbol variable)
+        {
+            GenerateFieldVariableAssignment(
+                variable,
+                identifier.CaptureDepth,
+                field,
+                statement.Value,
+                statement.Location);
+            return;
+        }
+
+        throw new InvalidOperationException(
+            "struct 字段赋值目标不受支持。");
     }
 
     private void GenerateFunctionLiteralExpression(
@@ -864,6 +1280,45 @@ internal sealed class CodeGenerator
             default:
                 throw new InvalidOperationException(
                     "未知的变量符号类型。");
+        }
+    }
+
+    private void EmitCreateReference(
+        VariableSymbol symbol,
+        int captureDepth,
+        SourceLocation location)
+    {
+        switch (symbol)
+        {
+            case GlobalVariableSymbol global:
+                _currentFunction!.Emit(
+                    OpCode.ReferenceGlobal,
+                    location,
+                    global.Slot);
+                break;
+
+            case LocalVariableSymbol local:
+                if (captureDepth == 0)
+                {
+                    _currentFunction!.Emit(
+                        OpCode.ReferenceLocal,
+                        location,
+                        local.Slot);
+                }
+                else
+                {
+                    _currentFunction!.Emit(
+                        OpCode.ReferenceOuter,
+                        location,
+                        captureDepth,
+                        local.Slot);
+                }
+
+                break;
+
+            default:
+                throw new InvalidOperationException(
+                    "无法为未知变量符号创建引用。");
         }
     }
 
@@ -1016,6 +1471,29 @@ internal sealed class CodeGenerator
 
     private void GenerateCallExpression(CallExpression expression)
     {
+        if (expression.Method is FunctionSymbol method)
+        {
+            VariableSymbol receiver =
+                expression.MethodReceiverVariable ??
+                throw new InvalidOperationException(
+                    "实例方法调用缺少接收者变量。");
+            GenerateVariableMethodReceiver(
+                method,
+                receiver,
+                expression.MethodReceiverCaptureDepth,
+                expression.Location);
+            GenerateMethodArguments(
+                method,
+                expression.Arguments,
+                expression.Location);
+            _currentFunction!.Emit(
+                OpCode.Call,
+                expression.Location,
+                method.FunctionId,
+                method.ParameterTypes.Count);
+            return;
+        }
+
         if (expression.Intrinsic is CompilerIntrinsic intrinsic)
         {
             switch (intrinsic)
@@ -1413,7 +1891,9 @@ internal sealed class CodeGenerator
 
     private static bool RequiresTypedArrayElement(TypeRef elementType)
     {
-        return elementType.IsFunction || elementType.IsResult;
+        return elementType.IsFunction ||
+               elementType.IsResult ||
+               elementType.IsUserType;
     }
 
     private void EmitPushConstant(

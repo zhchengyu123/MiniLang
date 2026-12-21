@@ -42,6 +42,16 @@ internal sealed partial class Binder
                 BindArrayRepeatExpression(repeat, expectedType),
             IndexExpression index =>
                 BindIndexExpression(index),
+            MemberAccessExpression access =>
+                BindMemberAccessExpression(access),
+            MemberCallExpression call =>
+                BindMemberCallExpression(call),
+            NewExpression creation =>
+                BindNewExpression(creation),
+            NullLiteralExpression nullLiteral =>
+                BindNullLiteralExpression(nullLiteral, expectedType),
+            ThisExpression thisExpression =>
+                BindThisExpression(thisExpression),
             _ => throw new InvalidOperationException(
                 "未知的表达式节点。")
         };
@@ -72,7 +82,16 @@ internal sealed partial class Binder
 
         if (syntax.Type is TypeRef resolved)
         {
-            return resolved;
+            TypeRef normalized = ResolveUserTypeReferences(
+                resolved,
+                syntax.Location);
+
+            if (normalized != resolved)
+            {
+                syntax.ReplaceResolvedType(normalized);
+            }
+
+            return normalized;
         }
 
         if (syntax.TypeExpression is null)
@@ -86,6 +105,7 @@ internal sealed partial class Binder
         try
         {
             TypeRef type = BindExpression(syntax.TypeExpression);
+            type = ResolveUserTypeReferences(type, syntax.Location);
             syntax.Resolve(type);
             return type;
         }
@@ -502,6 +522,43 @@ internal sealed partial class Binder
 
     private TypeRef BindBinaryExpression(BinaryExpression expression)
     {
+        if ((expression.Operator == BinaryOperator.Equal ||
+             expression.Operator == BinaryOperator.NotEqual) &&
+            (expression.Left is NullLiteralExpression ||
+             expression.Right is NullLiteralExpression))
+        {
+            bool leftIsNull = expression.Left is NullLiteralExpression;
+            bool rightIsNull = expression.Right is NullLiteralExpression;
+
+            if (leftIsNull && rightIsNull)
+            {
+                throw Error(
+                    expression.OperatorLocation,
+                    "null 比较两侧不能都是 null；请为 null 提供 class 类型。");
+            }
+
+            Expression valueExpression =
+                leftIsNull ? expression.Right : expression.Left;
+            TypeRef valueType = BindExpression(valueExpression);
+            RequireValue(
+                valueType,
+                valueExpression.Location,
+                "null 比较的非 null 操作数");
+
+            if (!valueType.IsUserClass)
+            {
+                throw Error(
+                    expression.OperatorLocation,
+                    "null 只能与 class 引用比较，实际为 " +
+                    TypeName(valueType) + "。");
+            }
+
+            BindExpression(
+                leftIsNull ? expression.Left : expression.Right,
+                valueType);
+            return TypeRef.Bool;
+        }
+
         TypeRef leftType = BindExpression(expression.Left);
         RequireValue(
             leftType,

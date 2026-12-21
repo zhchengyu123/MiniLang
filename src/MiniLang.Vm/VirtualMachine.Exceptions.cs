@@ -244,40 +244,16 @@ public sealed partial class VirtualMachine
 
     private Value CreateDefaultValue(TypeRef type)
     {
-        if (type.IsArray)
+        try
         {
-            return Value.FromArray(new ArrayValue(type));
+            return ValueDefaults.Create(type);
         }
-
-        if (TypeRefInfo.IsFixedInteger(type))
+        catch (InvalidOperationException exception)
         {
-            return Value.FromFixedInteger(
-                type,
-                BigInteger.Zero);
+            throw RuntimeError(
+                "恢复 panic 时无法合成返回类型的默认值：" +
+                exception.Message);
         }
-
-        return type.Kind switch
-        {
-            TypeKind.Int => Value.FromInt(BigInteger.Zero),
-            TypeKind.Real => Value.FromReal(BigReal.Zero),
-            TypeKind.Bool => Value.FromBool(false),
-            TypeKind.String => Value.FromString(string.Empty),
-            TypeKind.F32 => Value.FromF32(0.0f),
-            TypeKind.F64 => Value.FromF64(0.0),
-            TypeKind.Char => Value.FromChar(0),
-            TypeKind.Type => Value.FromType(TypeRef.Void),
-            TypeKind.Function => Value.FromFunction(
-                FunctionValue.Null(type)),
-            TypeKind.Error => Value.FromError(string.Empty),
-            TypeKind.Result => Value.FromResult(
-                ResultValue.ErrorOf(
-                    type,
-                    Value.FromError(string.Empty))),
-            TypeKind.PanicValue => Value.FromNoPanic(),
-            _ => throw new InvalidOperationException(
-                "无法为类型创建默认值：" +
-                TypeRefInfo.ToKeyword(type) + "。")
-        };
     }
 
     private void ExecuteDefer(

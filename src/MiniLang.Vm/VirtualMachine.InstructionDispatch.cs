@@ -216,6 +216,50 @@ public sealed partial class VirtualMachine
                 Push(Value.FromNoPanic());
                 break;
 
+            case OpCode.NewObject:
+                ExecuteNewObject(frame, instruction);
+                break;
+
+            case OpCode.DefaultValue:
+                ExecuteDefaultValue(frame, instruction);
+                break;
+
+            case OpCode.CheckNotNull:
+                ExecuteCheckNotNull(frame);
+                break;
+
+            case OpCode.LoadField:
+                ExecuteLoadField(frame, instruction);
+                break;
+
+            case OpCode.StoreField:
+                ExecuteStoreField(frame, instruction);
+                break;
+
+            case OpCode.SetStructField:
+                ExecuteSetStructField(frame, instruction);
+                break;
+
+            case OpCode.LoadReference:
+                ExecuteLoadReference(frame);
+                break;
+
+            case OpCode.SetReferenceField:
+                ExecuteSetReferenceField(frame, instruction);
+                break;
+
+            case OpCode.ReferenceLocal:
+                ExecuteReferenceLocal(frame, instruction);
+                break;
+
+            case OpCode.ReferenceGlobal:
+                ExecuteReferenceGlobal(frame, instruction);
+                break;
+
+            case OpCode.ReferenceOuter:
+                ExecuteReferenceOuter(frame, instruction);
+                break;
+
             case OpCode.Jump:
                 frame.InstructionIndex = instruction.Operand1;
                 break;

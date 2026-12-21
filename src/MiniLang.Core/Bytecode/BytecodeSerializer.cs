@@ -28,6 +28,12 @@ public static class BytecodeSerializer
 
     private const byte ResultTypeTag = 24;
 
+    private const byte StructTypeTag = 27;
+
+    private const byte ClassTypeTag = 28;
+
+    private const byte ReferenceTypeTag = 29;
+
     private const int MaxTypeNestingDepth = 64;
 
     /// <summary>把模块序列化为 .mlbc 字节数组。</summary>
@@ -227,6 +233,12 @@ public static class BytecodeSerializer
                 "泛型类型参数不能写入字节码模块。");
         }
 
+        if (TypeRefInfo.ContainsUserTypeReference(type))
+        {
+            throw new BytecodeFormatException(
+                "尚未解析的用户类型不能写入字节码模块。");
+        }
+
         if (!TypeRefInfo.IsValid(type))
         {
             throw new BytecodeFormatException("模块包含无效的类型。");
@@ -272,6 +284,36 @@ public static class BytecodeSerializer
                 type.ResultTypeArgument ??
                 throw new BytecodeFormatException(
                     "Result 类型缺少类型实参。"),
+                depth + 1);
+            return;
+        }
+
+        if (type.Kind == TypeKind.Struct ||
+            type.Kind == TypeKind.Class)
+        {
+            string name =
+                type.UserTypeName ??
+                throw new BytecodeFormatException(
+                    "用户类型缺少名称。");
+            writer.Write(type.Kind == TypeKind.Struct
+                ? StructTypeTag
+                : ClassTypeTag);
+            WriteString(writer, name);
+            return;
+        }
+
+        if (type.Kind == TypeKind.Reference)
+        {
+            if (depth >= MaxTypeNestingDepth)
+            {
+                throw new BytecodeFormatException(
+                    "引用类型嵌套层数超出限制。");
+            }
+
+            writer.Write(ReferenceTypeTag);
+            WriteType(
+                writer,
+                TypeRefInfo.GetReferenceTarget(type),
                 depth + 1);
             return;
         }
@@ -655,6 +697,48 @@ public static class BytecodeSerializer
             {
                 throw new BytecodeFormatException(
                     "无效的 Result 类型：" + exception.Message,
+                    tagPosition);
+            }
+        }
+
+        if (tag == StructTypeTag ||
+            tag == ClassTypeTag)
+        {
+            string name = reader.ReadString();
+
+            if (!TypeRefInfo.IsValidUserTypeName(name))
+            {
+                throw new BytecodeFormatException(
+                    "无效的用户类型名 '" + name + "'。",
+                    tagPosition);
+            }
+
+            return tag == StructTypeTag
+                ? TypeRef.StructOf(name)
+                : TypeRef.ClassOf(name);
+        }
+
+        if (tag == ReferenceTypeTag)
+        {
+            if (depth >= MaxTypeNestingDepth)
+            {
+                throw new BytecodeFormatException(
+                    "引用类型嵌套层数超出限制。",
+                    tagPosition);
+            }
+
+            TypeRef targetType = ReadType(
+                ref reader,
+                depth + 1);
+
+            try
+            {
+                return TypeRef.ReferenceOf(targetType);
+            }
+            catch (ArgumentException exception)
+            {
+                throw new BytecodeFormatException(
+                    "无效的引用类型：" + exception.Message,
                     tagPosition);
             }
         }

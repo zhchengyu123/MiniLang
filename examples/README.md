@@ -25,6 +25,7 @@ dotnet run --project src/MiniLang.Cli -- run examples/modules/main.ml
 dotnet run --project src/MiniLang.Cli -- run examples/generics.ml
 dotnet run --project src/MiniLang.Cli -- run examples/result.ml
 dotnet run --project src/MiniLang.Cli -- run examples/exceptions.ml
+dotnet run --project src/MiniLang.Cli -- run examples/structs_classes.ml
 ```
 
 `hello.ml` 输出：
@@ -232,6 +233,25 @@ cleanup
 `exceptions.ml` 演示 `defer` 的后进先出顺序、`panic` 展开、`recover` 只在
 延迟函数中直接调用时生效、`panicValue`/`noPanic` 比较，以及泛型函数中的
 `defer`。
+
+`structs_classes.ml` 输出：
+
+```text
+5
+10
+2
+10
+Ada
+31
+true
+true
+0
+7
+9
+```
+
+`structs_classes.ml` 演示 `struct` 值复制、`class` 引用与 `null`、字段和
+实例方法、`this`、`new` 默认构造，以及由函数返回和传递用户类型。
 
 汇编示例：
 

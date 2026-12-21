@@ -122,7 +122,7 @@ internal sealed class ModuleLoader
                 {
                     throw Error(
                         statement.Location,
-                        "导入模块只允许函数声明、全局变量声明和 import，不能包含顶层执行语句。");
+                        "导入模块只允许类型声明、函数声明、全局变量声明和 import，不能包含顶层执行语句。");
                 }
             }
         }

@@ -21,7 +21,8 @@ public static class TypeRefInfo
                 type.ElementType is not null ||
                 type.FixedLength is not null ||
                 type.TypeParameterName is not null ||
-                type.ResultTypeArgument is not null)
+                type.ResultTypeArgument is not null ||
+                type.UserTypeName is not null)
             {
                 return false;
             }
@@ -42,7 +43,8 @@ public static class TypeRefInfo
         {
             if (type.ElementType is null ||
                 type.TypeParameterName is not null ||
-                type.ResultTypeArgument is not null)
+                type.ResultTypeArgument is not null ||
+                type.UserTypeName is not null)
             {
                 return false;
             }
@@ -59,9 +61,10 @@ public static class TypeRefInfo
         {
             return !string.IsNullOrEmpty(type.TypeParameterName) &&
                    type.ElementType is null &&
-                   type.FixedLength is null &&
-                   type.ResultTypeArgument is null &&
-                   type.FunctionType is null;
+                    type.FixedLength is null &&
+                    type.ResultTypeArgument is null &&
+                    type.FunctionType is null &&
+                    type.UserTypeName is null;
         }
 
         if (type.Kind == TypeKind.Result)
@@ -70,15 +73,53 @@ public static class TypeRefInfo
                    IsValueType(type.ResultTypeArgument) &&
                    type.ElementType is null &&
                    type.FixedLength is null &&
+                    type.FunctionType is null &&
+                    type.TypeParameterName is null &&
+                    type.UserTypeName is null;
+        }
+
+        if (type.Kind == TypeKind.UserTypeReference)
+        {
+            // 未解析的用户类型只存在于编译器语法树中；为保证数组、
+            // Result 和函数类型语法可以携带它，这里按值类型接受。
+            // 字节码序列化与模块校验会拒绝它。
+            return IsValidUserTypeName(type.UserTypeName) &&
+                   type.ElementType is null &&
+                   type.FixedLength is null &&
                    type.FunctionType is null &&
-                   type.TypeParameterName is null;
+                   type.TypeParameterName is null &&
+                   type.ResultTypeArgument is null;
+        }
+
+        if (type.Kind == TypeKind.Struct ||
+            type.Kind == TypeKind.Class)
+        {
+            return IsValidUserTypeName(type.UserTypeName) &&
+                   type.ElementType is null &&
+                   type.FixedLength is null &&
+                   type.FunctionType is null &&
+                   type.TypeParameterName is null &&
+                   type.ResultTypeArgument is null;
+        }
+
+        if (type.Kind == TypeKind.Reference)
+        {
+            return type.ElementType is not null &&
+                   IsUserStruct(type.ElementType) &&
+                   IsValid(type.ElementType) &&
+                   type.FixedLength is null &&
+                   type.FunctionType is null &&
+                   type.TypeParameterName is null &&
+                   type.ResultTypeArgument is null &&
+                   type.UserTypeName is null;
         }
 
         return type.ElementType is null &&
                type.FixedLength is null &&
                type.FunctionType is null &&
                type.TypeParameterName is null &&
-               type.ResultTypeArgument is null;
+               type.ResultTypeArgument is null &&
+               type.UserTypeName is null;
     }
 
     /// <summary>判断类型是否可以作为值类型。</summary>
@@ -120,6 +161,121 @@ public static class TypeRefInfo
         return type.Kind == TypeKind.PanicValue;
     }
 
+    /// <summary>判断是否为尚未解析的用户类型名。</summary>
+    public static bool IsUserTypeReference(TypeRef type)
+    {
+        return type.Kind == TypeKind.UserTypeReference;
+    }
+
+    /// <summary>
+    /// 判断类型内部是否仍包含未解析的用户类型名占位符。
+    /// 编译器完成绑定后，所有这种占位符都必须被替换。
+    /// </summary>
+    public static bool ContainsUserTypeReference(TypeRef type)
+    {
+        ArgumentNullException.ThrowIfNull(type);
+
+        if (type.IsUserTypeReference)
+        {
+            return true;
+        }
+
+        if (type.IsArray && type.ElementType is not null)
+        {
+            return ContainsUserTypeReference(type.ElementType);
+        }
+
+        if (type.IsReference && type.ElementType is not null)
+        {
+            return ContainsUserTypeReference(type.ElementType);
+        }
+
+        if (type.IsFunction && type.FunctionType is not null)
+        {
+            foreach (TypeRef parameterType in
+                     type.FunctionType.ParameterTypes)
+            {
+                if (ContainsUserTypeReference(parameterType))
+                {
+                    return true;
+                }
+            }
+
+            return ContainsUserTypeReference(type.FunctionType.ReturnType);
+        }
+
+        if (type.IsResult && type.ResultTypeArgument is not null)
+        {
+            return ContainsUserTypeReference(type.ResultTypeArgument);
+        }
+
+        return false;
+    }
+
+    /// <summary>判断是否为用户定义的 struct。</summary>
+    public static bool IsUserStruct(TypeRef type)
+    {
+        return type.Kind == TypeKind.Struct;
+    }
+
+    /// <summary>判断是否为用户定义的 class。</summary>
+    public static bool IsUserClass(TypeRef type)
+    {
+        return type.Kind == TypeKind.Class;
+    }
+
+    /// <summary>判断是否为用户定义的 struct 或 class。</summary>
+    public static bool IsUserType(TypeRef type)
+    {
+        return IsUserStruct(type) || IsUserClass(type);
+    }
+
+    /// <summary>判断是否为内部引用类型。</summary>
+    public static bool IsReference(TypeRef type)
+    {
+        return type.Kind == TypeKind.Reference;
+    }
+
+    /// <summary>取得引用类型的目标类型；不是引用抛出异常。</summary>
+    public static TypeRef GetReferenceTarget(TypeRef type)
+    {
+        if (!type.IsReference || type.ElementType is null)
+        {
+            throw new ArgumentException(
+                "类型不是引用类型。",
+                nameof(type));
+        }
+
+        return type.ElementType;
+    }
+
+    /// <summary>
+    /// 判断文本是否为合法的用户类型名：简单标识符，或
+    /// 模块限定名 module.Type。用户类型名区分大小写。
+    /// </summary>
+    public static bool IsValidUserTypeName(string? name)
+    {
+        if (string.IsNullOrEmpty(name))
+        {
+            return false;
+        }
+
+        int separator = name.IndexOf('.', StringComparison.Ordinal);
+
+        if (separator < 0)
+        {
+            return IdentifierRules.IsValidIdentifier(name);
+        }
+
+        if (name.IndexOf('.', separator + 1) >= 0)
+        {
+            return false;
+        }
+
+        return IdentifierRules.IsValidIdentifier(name[..separator]) &&
+               IdentifierRules.IsValidIdentifier(name[(separator + 1)..]);
+    }
+
     /// <summary>判断类型（包括数组/函数类型内部）是否含有类型参数。</summary>
     public static bool ContainsTypeParameter(TypeRef type)
     {
@@ -155,6 +311,11 @@ public static class TypeRefInfo
             return ContainsTypeParameter(type.ResultTypeArgument);
         }
 
+        if (type.IsReference && type.ElementType is not null)
+        {
+            return ContainsTypeParameter(type.ElementType);
+        }
+
         return false;
     }
 
@@ -170,7 +331,10 @@ public static class TypeRefInfo
                !type.IsTypeParameter &&
                !type.IsResult &&
                !type.IsError &&
-               !type.IsPanicValue;
+               !type.IsPanicValue &&
+               !type.IsUserType &&
+               !type.IsReference &&
+               !type.IsUserTypeReference;
     }
 
     /// <summary>取得数组元素类型；不是数组时抛出异常。</summary>
@@ -269,7 +433,10 @@ public static class TypeRefInfo
         if (from.IsArray || to.IsArray ||
             from.IsFunction || to.IsFunction ||
             from.IsTypeParameter || to.IsTypeParameter ||
-            from.IsResult || to.IsResult)
+            from.IsResult || to.IsResult ||
+            from.IsUserType || to.IsUserType ||
+            from.IsUserTypeReference || to.IsUserTypeReference ||
+            from.IsReference || to.IsReference)
         {
             return false;
         }
@@ -424,6 +591,28 @@ public static class TypeRefInfo
             return "panicValue";
         }
 
+        if (type.Kind == TypeKind.UserTypeReference ||
+            type.Kind == TypeKind.Struct ||
+            type.Kind == TypeKind.Class)
+        {
+            return type.UserTypeName ??
+                throw new ArgumentException(
+                    "用户类型缺少名称。",
+                    nameof(type));
+        }
+
+        if (type.Kind == TypeKind.Reference)
+        {
+            if (type.ElementType is null)
+            {
+                throw new ArgumentException(
+                    "引用类型缺少目标类型。",
+                    nameof(type));
+            }
+
+            return "&" + ToKeyword(type.ElementType);
+        }
+
         return type.Kind switch
         {
             TypeKind.Int => "int",
@@ -553,10 +742,12 @@ public static class TypeRefInfo
         ArgumentNullException.ThrowIfNull(type);
 
         if (type.IsArray || type.IsFunction ||
-            type.IsTypeParameter || type.IsResult)
+            type.IsTypeParameter || type.IsResult ||
+            type.IsUserType || type.IsUserTypeReference ||
+            type.IsReference)
         {
             throw new ArgumentException(
-                "数组、Result 和泛型类型参数没有标量编码。",
+                "数组、Result、用户类型、内部引用和泛型类型参数没有标量编码。",
                 nameof(type));
         }
 

@@ -3,7 +3,7 @@
 [![MiniLang CI](https://github.com/zhchengyu123/MiniLang/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/zhchengyu123/MiniLang/actions/workflows/ci.yml)
 
 MiniLang 是一个用于教学的 C# / .NET 10 编程语言与工具链项目，包含任意精度
-数值库、固定宽度数值类型、结构类型与可变长度数组、源语言编译器、
+数值库、固定宽度数值类型、用户定义 `struct`/`class`、数组、源语言编译器、
 栈式虚拟机、`.mlasm` 汇编器/反汇编器和完整命令行工具。
 
 ```text
@@ -30,7 +30,8 @@ minilang 命令行工具。
   有效数字精度和十进制舍入，支持 NaN、正负无穷大、开方和乘方。
 - **MiniLang.Compiler**：将 `.ml` 源语言编译为字节码，支持函数、闭包、
   泛型函数、`Result<T>`/`error`、`defer`/`panic`/`recover`、递归、类型推导、
-  结构类型、数组、文件模块、全局/局部作用域、控制流、短路逻辑、内置函数
+  数组、文件模块、用户定义的 `struct`/`class` 与实例方法、全局/局部作用域、
+  控制流、短路逻辑、内置函数
   和调试信息。
 - **固定宽度数值类型**：支持 `i8`..`i128`、`u8`..`u128`、`f32`、`f64`
   和 Unicode 标量 `char`，包含类型后缀字面量、显式转换、范围检查和
@@ -52,6 +53,11 @@ minilang 命令行工具。
 - **泛型函数**：支持 `fn identity<T>(value: T) -> T` 形式的顶层泛型函数，
   通过实参类型或目标函数/返回类型推导类型实参，并在编译期单态化生成具体
   函数实例。
+- **struct 与 class**：支持顶层 `struct`/`class` 声明、字段、实例方法、
+  `this`、按字段顺序的 `new Type(...)` 构造和 `new Type()` 默认构造。
+  `struct` 使用值复制语义，`class` 使用引用语义且可由 `null` 表示空引用；
+  字段、方法与用户类型可用于参数、返回值、数组、`Result<T>`、函数类型和
+  泛型函数类型实参。详见 [docs/language.md](docs/language.md) 5.8 节。
 - **结果与错误**：内置 `Result<T>` 联合类型（`Ok(T)` / `Err(error)`）和
   `error` 值类型；支持 `ok`/`err`/`isOk`/`isErr`/`unwrap`/`unwrapError`/
   `errorMessage`，其中 `err` 从目标类型推导 `T`；Result 可以用于数组、
@@ -70,7 +76,8 @@ minilang 命令行工具。
   `(fn(i32) -> i32)[]` 或 `[(fn(i32) -> i32); N]`，也可以是
   `Result<T>` 或 `panicValue`；单个数组长度受 VM 限制。
 - **MiniLang.Core**：共享类型（含函数类型、`Result<T>`、`error`、
-  `panicValue`）、值（含类型值、函数值、结果值和 panic 值）、字节码模块、
+  `panicValue`、用户类型与内部引用类型）、值（含类型值、函数值、结果值、
+  panic 值、struct 值、class 引用和 null 引用）、字节码模块、
   常量池、模块校验、`.mlbc` 序列化和内置函数目录。
 - **MiniLang.Assembler / Disassembler**：`.mlasm` 两遍汇编和规范文本
   反汇编；支持标签、调试位置、符号解析、函数类型/函数值指令以及
@@ -103,6 +110,7 @@ dotnet run --project src/MiniLang.Cli -- run examples/modules/main.ml
 dotnet run --project src/MiniLang.Cli -- run examples/generics.ml
 dotnet run --project src/MiniLang.Cli -- run examples/result.ml
 dotnet run --project src/MiniLang.Cli -- run examples/exceptions.ml
+dotnet run --project src/MiniLang.Cli -- run examples/structs_classes.ml
 dotnet run --project src/MiniLang.Cli -- compile examples/numbers.ml -o numbers.mlbc
 dotnet run --project src/MiniLang.Cli -- exec numbers.mlbc
 dotnet run --project src/MiniLang.Cli -- disasm numbers.mlbc
@@ -224,10 +232,16 @@ minilang help
 - [x] 后续扩展：函数类型、闭包、函数类型数组、一等函数、用户函数重载、
   文件模块系统、泛型函数、`Result<T>`/`error` 以及
   `defer`/`panic`/`recover`。
+- [x] 后续扩展：用户定义 `struct`/`class`、字段、实例方法、`this`、
+  按字段顺序的 `new` 构造与默认构造、可空 class 引用、`null` 和
+  值/引用语义。
 
 当前已定稿范围包含一维可变长度数组和固定长度数组；嵌套数组/二维数组、
-结构体、类、用户定义的联合类型或泛型类型、接口/约束、用户定义运算符尚未
-加入。`Result<T>` 是唯一内置泛型类型。其它虚拟机运行时错误（如数组越界、
-除零）仍按运行时错误终止，不进入语言级 panic/defer 展开；`panicValue`
+用户定义的联合类型或泛型类型、继承/接口/约束、静态成员、显式构造函数和
+用户定义运算符尚未加入。`Result<T>` 是唯一内置泛型类型。当前 `struct`
+方法接收者和 struct 字段写入有 [docs/language.md](docs/language.md) 5.8 节
+所述的接收者限制；panic 恢复时按值 struct 返回类型也有 5.10 节限制。
+其它虚拟机运行时错误（如数组越界、除零）仍按运行时错误终止，不进入
+语言级 panic/defer 展开；`panicValue`
 暂不支持读取消息的内建函数，只能与 `noPanic` 比较。`eval` 目前是一次性
 命令行入口，不保留会话状态。

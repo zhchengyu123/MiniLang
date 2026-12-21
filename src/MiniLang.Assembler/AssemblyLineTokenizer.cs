@@ -162,6 +162,16 @@ internal static class AssemblyLineTokenizer
                 continue;
             }
 
+            if (current == '&')
+            {
+                tokens.Add(new AssemblyToken(
+                    AssemblyTokenKind.Ampersand,
+                    "&",
+                    column));
+                position++;
+                continue;
+            }
+
             if (current == '-')
             {
                 tokens.Add(new AssemblyToken(
@@ -198,6 +208,17 @@ internal static class AssemblyLineTokenizer
                 if (position + 1 < line.Length &&
                     IsIdentifierStart(line[position + 1]))
                 {
+                    if (position > 0 &&
+                        IsIdentifierPart(line[position - 1]))
+                    {
+                        tokens.Add(new AssemblyToken(
+                            AssemblyTokenKind.Dot,
+                            ".",
+                            column));
+                        position++;
+                        continue;
+                    }
+
                     tokens.Add(ReadDirective(
                         line,
                         filePath,
@@ -206,11 +227,12 @@ internal static class AssemblyLineTokenizer
                     continue;
                 }
 
-                throw Error(
-                    filePath,
-                    lineNumber,
-                    column,
-                    "无法识别的字符 '.'。");
+                tokens.Add(new AssemblyToken(
+                    AssemblyTokenKind.Dot,
+                    ".",
+                    column));
+                position++;
+                continue;
             }
 
             if (char.IsDigit(current))

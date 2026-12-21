@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using MiniLang.Numerics;
 
 namespace MiniLang.Core;
@@ -23,6 +24,9 @@ public readonly struct Value : IEquatable<Value>
     private readonly FunctionValue? _functionValue;
     private readonly ResultValue? _resultValue;
     private readonly PanicValue? _panicValue;
+    private readonly StructValue? _structValue;
+    private readonly ClassValue? _classValue;
+    private readonly ReferenceValue? _referenceValue;
 
     private Value(
         TypeRef type,
@@ -35,7 +39,10 @@ public readonly struct Value : IEquatable<Value>
         TypeRef? typeValue = null,
         FunctionValue? functionValue = null,
         ResultValue? resultValue = null,
-        PanicValue? panicValue = null)
+        PanicValue? panicValue = null,
+        StructValue? structValue = null,
+        ClassValue? classValue = null,
+        ReferenceValue? referenceValue = null)
     {
         _type = type;
         _intValue = intValue;
@@ -48,6 +55,9 @@ public readonly struct Value : IEquatable<Value>
         _functionValue = functionValue;
         _resultValue = resultValue;
         _panicValue = panicValue;
+        _structValue = structValue;
+        _classValue = classValue;
+        _referenceValue = referenceValue;
     }
 
     /// <summary>值的类型；未初始化的 Value 默认视为 int 零。</summary>
@@ -85,6 +95,18 @@ public readonly struct Value : IEquatable<Value>
 
     /// <summary>是否为 panicValue 值。</summary>
     public bool IsPanicValue => Type.IsPanicValue;
+
+    /// <summary>是否为 struct 值。</summary>
+    public bool IsStruct => Type.IsUserStruct;
+
+    /// <summary>是否为 class 引用（包括 null）。</summary>
+    public bool IsClass => Type.IsUserClass;
+
+    /// <summary>是否为内部引用值。</summary>
+    public bool IsReference => Type.IsReference;
+
+    /// <summary>是否为 null class 引用。</summary>
+    public bool IsNull => Type.IsUserClass && _classValue is null;
 
     /// <summary>创建 int 值。</summary>
     public static Value FromInt(BigInteger value)
@@ -317,6 +339,70 @@ public readonly struct Value : IEquatable<Value>
         return FromPanic(PanicValue.NoPanic);
     }
 
+    /// <summary>创建 struct 值；struct 使用值语义。</summary>
+    public static Value FromStruct(StructValue value)
+    {
+        ArgumentNullException.ThrowIfNull(value);
+        return new Value(
+            value.Type,
+            BigInteger.Zero,
+            null,
+            0.0,
+            false,
+            null,
+            structValue: value);
+    }
+
+    /// <summary>创建非 null 的 class 实例引用。</summary>
+    public static Value FromClass(ClassValue value)
+    {
+        ArgumentNullException.ThrowIfNull(value);
+        return new Value(
+            value.Type,
+            BigInteger.Zero,
+            null,
+            0.0,
+            false,
+            null,
+            classValue: value);
+    }
+
+    /// <summary>创建 null class 引用；类型必须是用户定义的 class。</summary>
+    public static Value FromNull(TypeRef classType)
+    {
+        ArgumentNullException.ThrowIfNull(classType);
+
+        if (!TypeRefInfo.IsUserClass(classType) ||
+            !TypeRefInfo.IsValid(classType))
+        {
+            throw new ArgumentException(
+                "null 只能表示用户定义的 class 引用。",
+                nameof(classType));
+        }
+
+        return new Value(
+            classType,
+            BigInteger.Zero,
+            null,
+            0.0,
+            false,
+            null);
+    }
+
+    /// <summary>创建内部引用值。</summary>
+    public static Value FromReference(ReferenceValue value)
+    {
+        ArgumentNullException.ThrowIfNull(value);
+        return new Value(
+            value.Type,
+            BigInteger.Zero,
+            null,
+            0.0,
+            false,
+            null,
+            referenceValue: value);
+    }
+
     /// <summary>按 int 读取值；类型不匹配时抛出 InvalidOperationException。</summary>
     public BigInteger AsInt()
     {
@@ -445,6 +531,45 @@ public readonly struct Value : IEquatable<Value>
         return _panicValue;
     }
 
+    /// <summary>读取 struct 值对象。</summary>
+    public StructValue AsStruct()
+    {
+        if (!IsStruct || _structValue is null)
+        {
+            throw new InvalidOperationException(
+                "Value 的类型是 " + Type + "，不是 struct 值。");
+        }
+
+        return _structValue;
+    }
+
+    /// <summary>
+    /// 读取 class 实例对象；对 null 引用返回 null。
+    /// 调用方必须先确认 Type.IsUserClass。
+    /// </summary>
+    public ClassValue? AsClass()
+    {
+        if (!IsClass)
+        {
+            throw new InvalidOperationException(
+                "Value 的类型是 " + Type + "，不是 class 引用。");
+        }
+
+        return _classValue;
+    }
+
+    /// <summary>读取内部引用对象。</summary>
+    public ReferenceValue AsReference()
+    {
+        if (!IsReference || _referenceValue is null)
+        {
+            throw new InvalidOperationException(
+                "Value 的类型是 " + Type + "，不是内部引用。");
+        }
+
+        return _referenceValue;
+    }
+
     /// <summary>
     /// 结构相等：
     /// - 类型必须结构相同；
@@ -463,6 +588,21 @@ public readonly struct Value : IEquatable<Value>
         if (Type.IsArray)
         {
             return ReferenceEquals(_arrayValue, other._arrayValue);
+        }
+
+        if (Type.IsUserStruct)
+        {
+            return Equals(_structValue, other._structValue);
+        }
+
+        if (Type.IsUserClass)
+        {
+            return ReferenceEquals(_classValue, other._classValue);
+        }
+
+        if (Type.IsReference)
+        {
+            return ReferenceEquals(_referenceValue, other._referenceValue);
         }
 
         if (TypeRefInfo.IsInteger(Type) ||
@@ -521,6 +661,33 @@ public readonly struct Value : IEquatable<Value>
                     : _arrayValue.GetHashCode());
         }
 
+        if (Type.IsUserStruct)
+        {
+            return HashCode.Combine(
+                Type,
+                _structValue is null
+                    ? 0
+                    : _structValue.GetHashCode());
+        }
+
+        if (Type.IsUserClass)
+        {
+            return HashCode.Combine(
+                Type,
+                _classValue is null
+                    ? 0
+                    : RuntimeHelpers.GetHashCode(_classValue));
+        }
+
+        if (Type.IsReference)
+        {
+            return HashCode.Combine(
+                Type,
+                _referenceValue is null
+                    ? 0
+                    : RuntimeHelpers.GetHashCode(_referenceValue));
+        }
+
         if (TypeRefInfo.IsInteger(Type) ||
             Type.Kind == TypeKind.Char)
         {
@@ -571,6 +738,26 @@ public readonly struct Value : IEquatable<Value>
                 TypeRefInfo.ToKeyword(Type) +
                 " count=" +
                 (_arrayValue?.Count ?? 0) +
+                ">";
+        }
+
+        if (Type.IsUserStruct)
+        {
+            return _structValue?.ToString() ?? "<struct>";
+        }
+
+        if (Type.IsUserClass)
+        {
+            return _classValue is null
+                ? "null"
+                : _classValue.ToString();
+        }
+
+        if (Type.IsReference)
+        {
+            return "<reference " +
+                TypeRefInfo.ToKeyword(
+                    TypeRefInfo.GetReferenceTarget(Type)) +
                 ">";
         }
 

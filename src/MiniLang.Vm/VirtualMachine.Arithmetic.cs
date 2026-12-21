@@ -363,6 +363,7 @@ public sealed partial class VirtualMachine
                 right.AsResult()),
             TypeKind.PanicValue => left.AsPanicValue().Equals(
                 right.AsPanicValue()),
+            TypeKind.Struct or TypeKind.Class => left.Equals(right),
             _ => throw RuntimeError(
                 "相等比较不支持类型 " + TypeName(left.Type) + "。")
         };

@@ -78,6 +78,7 @@ minilang run examples/modules/main.ml
 minilang run examples/generics.ml
 minilang run examples/result.ml
 minilang run examples/exceptions.ml
+minilang run examples/structs_classes.ml
 ```
 
 ### 2.2 `check`

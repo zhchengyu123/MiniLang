@@ -5,7 +5,9 @@ namespace MiniLang.Core;
 /// 0 = int，1 = real，2 = bool，3 = string，4 = void，5..17 = 固定宽度类型和 char，
 /// 18 = 数组；19 保留给固定长度数组编码；20 = 一等类型值类型；
 /// 21 = 函数类型；22 = 泛型类型参数（只存在于编译器模板中）；
-/// 23 = error；24 = Result；25 = panicValue。
+/// 23 = error；24 = Result；25 = panicValue；
+/// 26 = 尚未解析的用户类型名（只存在于编译器语法树中）；
+/// 27 = struct；28 = class；29 = 内部引用类型（方法接收者使用）。
 /// </summary>
 public enum TypeKind
 {
@@ -47,7 +49,19 @@ public enum TypeKind
     Result = 24,
 
     /// <summary>panic/recover 值类型；带“无 panic”状态。</summary>
-    PanicValue = 25
+    PanicValue = 25,
+
+    /// <summary>用户类型名占位符；只存在于编译器内部，不能写入字节码。</summary>
+    UserTypeReference = 26,
+
+    /// <summary>用户定义的 struct 类型；名称由 UserTypeName 描述。</summary>
+    Struct = 27,
+
+    /// <summary>用户定义的 class 类型；名称由 UserTypeName 描述。</summary>
+    Class = 28,
+
+    /// <summary>运行时内部引用类型（指向可变 struct 存储）；只用于方法接收者。</summary>
+    Reference = 29
 }
 
 /// <summary>
@@ -137,7 +151,8 @@ public sealed record TypeRef
         int? fixedLength = null,
         FunctionTypeInfo? functionType = null,
         string? typeParameterName = null,
-        TypeRef? resultTypeArgument = null)
+        TypeRef? resultTypeArgument = null,
+        string? userTypeName = null)
     {
         Kind = kind;
         ElementType = elementType;
@@ -145,6 +160,7 @@ public sealed record TypeRef
         FunctionType = functionType;
         TypeParameterName = typeParameterName;
         ResultTypeArgument = resultTypeArgument;
+        UserTypeName = userTypeName;
     }
 
     public TypeKind Kind { get; }
@@ -163,6 +179,12 @@ public sealed record TypeRef
 
     /// <summary>Result&lt;T&gt; 的类型实参；其它类型为 null。</summary>
     public TypeRef? ResultTypeArgument { get; }
+
+    /// <summary>
+    /// 用户类型名。struct/class 使用由模块限定的规范名；
+    /// UserTypeReference 使用源码中解析前写下的名字。
+    /// </summary>
+    public string? UserTypeName { get; }
 
     /// <summary>是否为数组类型。</summary>
     public bool IsArray => Kind == TypeKind.Array;
@@ -189,6 +211,21 @@ public sealed record TypeRef
 
     /// <summary>是否为 panicValue 类型。</summary>
     public bool IsPanicValue => Kind == TypeKind.PanicValue;
+
+    /// <summary>是否为尚未解析的用户类型名。</summary>
+    public bool IsUserTypeReference => Kind == TypeKind.UserTypeReference;
+
+    /// <summary>是否为 struct 类型。</summary>
+    public bool IsUserStruct => Kind == TypeKind.Struct;
+
+    /// <summary>是否为 class 类型。</summary>
+    public bool IsUserClass => Kind == TypeKind.Class;
+
+    /// <summary>是否为 struct 或 class 类型。</summary>
+    public bool IsUserType => IsUserStruct || IsUserClass;
+
+    /// <summary>是否为内部引用类型。</summary>
+    public bool IsReference => Kind == TypeKind.Reference;
 
     public static TypeRef Int { get; } = new(TypeKind.Int);
 
@@ -234,6 +271,75 @@ public sealed record TypeRef
 
     /// <summary>panic/recover 值类型。</summary>
     public static TypeRef PanicValue { get; } = new(TypeKind.PanicValue);
+
+    /// <summary>创建用户类型名占位符（编译器内部使用）。</summary>
+    public static TypeRef UserTypeReferenceOf(string name)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            throw new ArgumentException(
+                "用户类型名不能为空。",
+                nameof(name));
+        }
+
+        return new TypeRef(
+            TypeKind.UserTypeReference,
+            userTypeName: name);
+    }
+
+    /// <summary>创建 struct 类型。</summary>
+    public static TypeRef StructOf(string name)
+    {
+        ValidateUserTypeName(name);
+        return new TypeRef(TypeKind.Struct, userTypeName: name);
+    }
+
+    /// <summary>创建 class 类型。</summary>
+    public static TypeRef ClassOf(string name)
+    {
+        ValidateUserTypeName(name);
+        return new TypeRef(TypeKind.Class, userTypeName: name);
+    }
+
+    /// <summary>创建指向 struct/class 存储的内部引用类型。</summary>
+    public static TypeRef ReferenceOf(TypeRef referencedType)
+    {
+        ArgumentNullException.ThrowIfNull(referencedType);
+
+        if (!referencedType.IsUserStruct)
+        {
+            throw new ArgumentException(
+                "引用类型只能指向 struct。",
+                nameof(referencedType));
+        }
+
+        var reference = new TypeRef(
+            TypeKind.Reference,
+            elementType: referencedType);
+
+        if (!TypeRefInfo.IsValid(reference))
+        {
+            throw new ArgumentException(
+                "引用的目标类型尚未解析。",
+                nameof(referencedType));
+        }
+
+        return reference;
+    }
+
+    private static void ValidateUserTypeName(string name)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+
+        if (!TypeRefInfo.IsValidUserTypeName(name))
+        {
+            throw new ArgumentException(
+                "用户类型名必须是标识符或用模块名限定的标识符。",
+                nameof(name));
+        }
+    }
 
     /// <summary>创建泛型类型参数。</summary>
     public static TypeRef TypeParameterOf(string name)

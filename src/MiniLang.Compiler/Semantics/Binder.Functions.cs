@@ -145,6 +145,28 @@ internal sealed partial class Binder
                 nextFunctionId++;
             }
 
+            foreach (TopLevelItem item in module.Unit.Items)
+            {
+                if (item is not TypeDeclaration declaration ||
+                    declaration.Symbol is not TypeSymbol typeSymbol)
+                {
+                    continue;
+                }
+
+                foreach (MethodDeclaration method in declaration.Methods)
+                {
+                    FunctionSymbol methodSymbol = CreateMethodSymbol(
+                        typeSymbol,
+                        method);
+                    typeSymbol.Methods.Add(methodSymbol);
+                    typeSymbol.MethodsByName.Add(
+                        method.Name,
+                        methodSymbol);
+                    method.Symbol = methodSymbol;
+                    _functions.Add(methodSymbol);
+                }
+            }
+
             if (genericDeclarations.Count > 0)
             {
                 var itemIndexes = new Dictionary<TopLevelItem, int>();
@@ -507,6 +529,7 @@ internal sealed partial class Binder
             expression.Parameters,
             expression.ReturnType,
             expression.Body);
+        NormalizeFunctionSignatureTypes(declaration);
         FunctionSymbol symbol = CreateFunctionSymbol(
             declaration,
             moduleName,

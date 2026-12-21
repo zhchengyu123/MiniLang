@@ -67,6 +67,10 @@ internal sealed partial class Binder
                 BindIndexAssignmentStatement(indexAssignment);
                 break;
 
+            case MemberAssignmentStatement memberAssignment:
+                BindMemberAssignmentStatement(memberAssignment);
+                break;
+
             case ExpressionStatement expressionStatement:
                 BindExpression(expressionStatement.Expression);
                 break;
@@ -238,6 +242,28 @@ internal sealed partial class Binder
 
         if (statement.Qualifier is not null)
         {
+            if (!TryResolveImportedModule(
+                    statement.Qualifier,
+                    out _))
+            {
+                access = LookupVariable(statement.Qualifier);
+
+                if (access is not null)
+                {
+                    BindSimpleFieldAssignment(
+                        statement,
+                        access.Value);
+                    return;
+                }
+
+                // 没有同名变量时，让模块解析给出原有的“未导入模块”错误。
+                _ = ResolveImportedModule(
+                    statement.Qualifier,
+                    statement.Location);
+                throw new InvalidOperationException(
+                    "模块解析应该已经抛出错误。");
+            }
+
             ModuleBinding module = ResolveImportedModule(
                 statement.Qualifier,
                 statement.Location);
@@ -336,6 +362,13 @@ internal sealed partial class Binder
     {
         CallExpression call = statement.Call;
         BindExpression(call);
+
+        if (call.Method is not null)
+        {
+            throw Error(
+                call.Location,
+                "实例方法调用暂不能作为 defer 目标。");
+        }
 
         if (call.Intrinsic is CompilerIntrinsic intrinsic)
         {

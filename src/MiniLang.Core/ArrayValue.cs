@@ -10,8 +10,14 @@ public sealed class ArrayValue
 {
     private readonly List<Value> _items;
 
-    /// <summary>创建数组；固定长度数组以元素默认值初始化。</summary>
-    public ArrayValue(TypeRef type)
+    /// <summary>
+    /// 创建数组。固定长度数组默认以元素默认值初始化；
+    /// 调用方也可以关闭初始化并由后续 Set 填充全部元素。
+    /// </summary>
+    public ArrayValue(
+        TypeRef type,
+        Func<TypeRef, Value>? elementDefaultFactory = null,
+        bool initializeDefaults = true)
     {
         ArgumentNullException.ThrowIfNull(type);
 
@@ -32,7 +38,11 @@ public sealed class ArrayValue
 
             for (int index = 0; index < length; index++)
             {
-                _items.Add(CreateDefaultValue(type.ElementType));
+                _items.Add(initializeDefaults
+                    ? elementDefaultFactory is null
+                        ? ValueDefaults.Create(type.ElementType)
+                        : elementDefaultFactory(type.ElementType)
+                    : default);
             }
         }
         else
@@ -118,67 +128,4 @@ public sealed class ArrayValue
         }
     }
 
-    private static Value CreateDefaultValue(TypeRef type)
-    {
-        switch (type.Kind)
-        {
-            case TypeKind.Int:
-                return Value.FromInt(BigInteger.Zero);
-
-            case TypeKind.Real:
-                return Value.FromReal(BigReal.Zero);
-
-            case TypeKind.Bool:
-                return Value.FromBool(false);
-
-            case TypeKind.String:
-                return Value.FromString(string.Empty);
-
-            case TypeKind.I8:
-            case TypeKind.I16:
-            case TypeKind.I32:
-            case TypeKind.I64:
-            case TypeKind.I128:
-            case TypeKind.U8:
-            case TypeKind.U16:
-            case TypeKind.U32:
-            case TypeKind.U64:
-            case TypeKind.U128:
-                return Value.FromFixedInteger(type, BigInteger.Zero);
-
-            case TypeKind.F32:
-                return Value.FromF32(0.0f);
-
-            case TypeKind.F64:
-                return Value.FromF64(0.0);
-
-            case TypeKind.Char:
-                return Value.FromChar(0);
-
-            case TypeKind.Type:
-                return Value.FromType(TypeRef.Void);
-
-            case TypeKind.Function:
-                return Value.FromFunction(FunctionValue.Null(type));
-
-            case TypeKind.Error:
-                return Value.FromError(string.Empty);
-
-            case TypeKind.Result:
-                return Value.FromResult(ResultValue.ErrorOf(
-                    type,
-                    Value.FromError(string.Empty)));
-
-            case TypeKind.PanicValue:
-                return Value.FromPanic(PanicValue.NoPanic);
-
-            case TypeKind.Array:
-                return Value.FromArray(new ArrayValue(type));
-
-            default:
-                throw new InvalidOperationException(
-                    "类型不能作为数组元素默认值：" +
-                    TypeRefInfo.ToKeyword(type) + "。");
-        }
-    }
 }

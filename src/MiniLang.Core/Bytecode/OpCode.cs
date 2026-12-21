@@ -214,5 +214,38 @@ public enum OpCode : byte
     Recover = 0x40,
 
     /// <summary>压入 noPanic 常量。</summary>
-    NoPanic = 0x41
+    NoPanic = 0x41,
+
+    /// <summary>创建 struct 或 class 实例；操作数：类型常量索引、字段数量。</summary>
+    NewObject = 0x42,
+
+    /// <summary>压入指定类型的默认值；操作数：类型常量索引。</summary>
+    DefaultValue = 0x43,
+
+    /// <summary>检查栈顶 class 引用非 null；null 时触发 panic。</summary>
+    CheckNotNull = 0x44,
+
+    /// <summary>读取字段；操作数：字段下标。</summary>
+    LoadField = 0x45,
+
+    /// <summary>写入 class 字段；操作数：字段下标。</summary>
+    StoreField = 0x46,
+
+    /// <summary>复制 struct 并替换字段；操作数：字段下标。</summary>
+    SetStructField = 0x47,
+
+    /// <summary>解引用内部 struct 引用，压入被引用的 struct 值。</summary>
+    LoadReference = 0x48,
+
+    /// <summary>通过引用替换 struct 字段；操作数：字段下标。</summary>
+    SetReferenceField = 0x49,
+
+    /// <summary>创建指向当前栈帧局部变量槽的内部引用；操作数：槽下标。</summary>
+    ReferenceLocal = 0x4A,
+
+    /// <summary>创建指向全局变量槽的内部引用；操作数：全局槽下标。</summary>
+    ReferenceGlobal = 0x4B,
+
+    /// <summary>创建指向外层栈帧局部变量槽的内部引用；操作数：环境深度、槽下标。</summary>
+    ReferenceOuter = 0x4C
 }

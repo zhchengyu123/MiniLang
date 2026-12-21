@@ -122,6 +122,22 @@ internal sealed class FunctionSymbol
 
     public FunctionDeclaration? Declaration { get; set; }
 
+    /// <summary>实例方法的声明；普通函数为 null。</summary>
+    public MethodDeclaration? MethodDeclaration { get; set; }
+
+    /// <summary>实例方法所属的类型；普通函数为 null。</summary>
+    public TypeSymbol? OwnerType { get; set; }
+
+    /// <summary>是否为 struct/class 的实例方法。</summary>
+    public bool IsMethod => OwnerType is not null;
+
+    /// <summary>方法签名中位于源码参数之前的隐藏接收者参数数量。</summary>
+    public int ReceiverParameterCount => IsMethod ? 1 : 0;
+
+    /// <summary>源码可见的参数数量。</summary>
+    public int SourceParameterCount =>
+        ParameterTypes.Count - ReceiverParameterCount;
+
     /// <summary>绑定后按槽顺序排列的参数符号。</summary>
     public List<LocalVariableSymbol> Parameters { get; } = new();
 
@@ -192,4 +208,84 @@ internal sealed class FunctionSymbol
     {
         IsSignatureAvailable = true;
     }
+}
+
+/// <summary>用户定义 struct/class 的编译期符号。</summary>
+internal sealed class TypeSymbol
+{
+    public TypeSymbol(
+        string name,
+        string canonicalName,
+        SourceModule module,
+        bool isClass,
+        TypeDeclaration declaration)
+    {
+        ArgumentNullException.ThrowIfNull(module);
+        ArgumentNullException.ThrowIfNull(declaration);
+
+        Name = name;
+        CanonicalName = canonicalName;
+        Module = module;
+        IsClass = isClass;
+        Declaration = declaration;
+        Type = isClass
+            ? TypeRef.ClassOf(canonicalName)
+            : TypeRef.StructOf(canonicalName);
+    }
+
+    public string Name { get; }
+
+    public string CanonicalName { get; }
+
+    public SourceModule Module { get; }
+
+    public bool IsClass { get; }
+
+    public bool IsStruct => !IsClass;
+
+    public TypeRef Type { get; }
+
+    public TypeDeclaration Declaration { get; }
+
+    public List<FieldSymbol> Fields { get; } = new();
+
+    public Dictionary<string, FieldSymbol> FieldsByName { get; } =
+        new(StringComparer.Ordinal);
+
+    public List<FunctionSymbol> Methods { get; } = new();
+
+    public Dictionary<string, FunctionSymbol> MethodsByName { get; } =
+        new(StringComparer.Ordinal);
+
+    /// <summary>方法内部使用的函数名前缀，避免与顶层函数名冲突。</summary>
+    public string FunctionPrefix =>
+        CanonicalName.Replace('.', '$');
+}
+
+/// <summary>struct/class 字段的编译期符号。</summary>
+internal sealed class FieldSymbol
+{
+    public FieldSymbol(
+        TypeSymbol owner,
+        string name,
+        TypeRef type,
+        int index,
+        SourceLocation location)
+    {
+        Owner = owner;
+        Name = name;
+        Type = type;
+        Index = index;
+        Location = location;
+    }
+
+    public TypeSymbol Owner { get; }
+
+    public string Name { get; }
+
+    public TypeRef Type { get; }
+
+    public int Index { get; }
+
+    public SourceLocation Location { get; }
 }

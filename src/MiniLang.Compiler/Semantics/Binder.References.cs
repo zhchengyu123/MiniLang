@@ -17,6 +17,58 @@ internal sealed partial class Binder
     {
         if (expression.Qualifier is not null)
         {
+            if (!TryResolveImportedModule(
+                    expression.Qualifier,
+                    out _))
+            {
+                VariableAccess? receiver =
+                    LookupVariable(expression.Qualifier);
+
+                if (receiver is not null)
+                {
+                    TypeRef receiverType = receiver.Value.Symbol.Type;
+
+                    if (!receiverType.IsUserType)
+                    {
+                        throw Error(
+                            expression.Location,
+                            "变量 '" + expression.Qualifier +
+                            "' 不是 struct 或 class，不能访问字段 '" +
+                            expression.Name + "'。");
+                    }
+
+                    TypeSymbol owner = GetTypeSymbol(
+                        receiverType,
+                        expression.Location);
+
+                    if (!owner.FieldsByName.TryGetValue(
+                            expression.Name,
+                            out FieldSymbol? field))
+                    {
+                        if (owner.MethodsByName.ContainsKey(
+                                expression.Name))
+                        {
+                            throw Error(
+                                expression.Location,
+                                "方法 '" + expression.Name +
+                                "' 不能作为字段值读取；请使用调用表达式。");
+                        }
+
+                        throw Error(
+                            expression.Location,
+                            "类型 '" + owner.Name + "' 没有字段 '" +
+                            expression.Name + "'。");
+                    }
+
+                    expression.Field = field;
+                    expression.FieldReceiver =
+                        receiver.Value.Symbol;
+                    expression.FieldReceiverCaptureDepth =
+                        receiver.Value.CaptureDepth;
+                    return field.Type;
+                }
+            }
+
             ModuleBinding module = ResolveImportedModule(
                 expression.Qualifier,
                 expression.Location);

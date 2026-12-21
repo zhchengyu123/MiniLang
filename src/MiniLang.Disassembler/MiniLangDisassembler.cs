@@ -46,6 +46,22 @@ public static class MiniLangDisassembler
             }
         }
 
+        SortedDictionary<string, bool> userTypes =
+            CollectUserTypes(module);
+
+        if (userTypes.Count > 0)
+        {
+            builder.Append('\n');
+
+            foreach (KeyValuePair<string, bool> userType in userTypes)
+            {
+                builder.Append(".type ")
+                    .Append(userType.Key)
+                    .Append(userType.Value ? " class" : " struct")
+                    .Append('\n');
+            }
+        }
+
         if (module.Constants.Count > 0)
         {
             builder.Append('\n');
@@ -89,6 +105,105 @@ public static class MiniLangDisassembler
         }
 
         return builder.ToString();
+    }
+
+    private static SortedDictionary<string, bool> CollectUserTypes(
+        BytecodeModule module)
+    {
+        var types = new SortedDictionary<string, bool>(
+            StringComparer.Ordinal);
+
+        foreach (Value value in module.Constants)
+        {
+            if (value.IsType)
+            {
+                CollectType(value.AsType(), types);
+            }
+        }
+
+        foreach (GlobalInfo global in module.Globals)
+        {
+            CollectType(global.Type, types);
+        }
+
+        foreach (FunctionInfo function in module.Functions)
+        {
+            CollectType(function.ReturnType, types);
+
+            foreach (TypeRef parameterType in function.ParameterTypes)
+            {
+                CollectType(parameterType, types);
+            }
+
+            foreach (TypeRef localType in function.LocalTypes)
+            {
+                CollectType(localType, types);
+            }
+        }
+
+        return types;
+    }
+
+    private static void CollectType(
+        TypeRef type,
+        SortedDictionary<string, bool> types)
+    {
+        if (type.IsUserStruct || type.IsUserClass)
+        {
+            string name = type.UserTypeName ??
+                throw new InvalidOperationException(
+                    "用户类型缺少名称。");
+            bool isClass = type.IsUserClass;
+
+            if (types.TryGetValue(name, out bool existing))
+            {
+                if (existing != isClass)
+                {
+                    throw new InvalidOperationException(
+                        "类型 '" + name +
+                        "' 同时被标记为 struct 和 class。");
+                }
+            }
+            else
+            {
+                types.Add(name, isClass);
+            }
+
+            return;
+        }
+
+        if (type.IsReference)
+        {
+            CollectType(
+                TypeRefInfo.GetReferenceTarget(type),
+                types);
+            return;
+        }
+
+        if (type.IsArray)
+        {
+            CollectType(
+                TypeRefInfo.GetArrayElementType(type),
+                types);
+            return;
+        }
+
+        if (type.IsFunction && type.FunctionType is not null)
+        {
+            foreach (TypeRef parameterType in
+                     type.FunctionType.ParameterTypes)
+            {
+                CollectType(parameterType, types);
+            }
+
+            CollectType(type.FunctionType.ReturnType, types);
+            return;
+        }
+
+        if (type.IsResult && type.ResultTypeArgument is not null)
+        {
+            CollectType(type.ResultTypeArgument, types);
+        }
     }
 
     private static void AppendFunction(
@@ -273,6 +388,9 @@ public static class MiniLangDisassembler
             OpCode.StoreLocal =>
                 mnemonic + " " + slotNames[instruction.Operand1],
 
+            OpCode.ReferenceLocal =>
+                mnemonic + " " + slotNames[instruction.Operand1],
+
             OpCode.LoadGlobal =>
                 mnemonic + " " +
                 module.Globals[instruction.Operand1].Name,
@@ -282,6 +400,10 @@ public static class MiniLangDisassembler
                 module.Globals[instruction.Operand1].Name,
 
             OpCode.InitGlobal =>
+                mnemonic + " " +
+                module.Globals[instruction.Operand1].Name,
+
+            OpCode.ReferenceGlobal =>
                 mnemonic + " " +
                 module.Globals[instruction.Operand1].Name,
 
@@ -330,6 +452,35 @@ public static class MiniLangDisassembler
                     CultureInfo.InvariantCulture) +
                 ", " +
                 instruction.Operand2.ToString(
+                    CultureInfo.InvariantCulture),
+
+            OpCode.ReferenceOuter =>
+                mnemonic + " " +
+                instruction.Operand1.ToString(
+                    CultureInfo.InvariantCulture) +
+                ", " +
+                instruction.Operand2.ToString(
+                    CultureInfo.InvariantCulture),
+
+            OpCode.LoadField or
+            OpCode.StoreField or
+            OpCode.SetStructField or
+            OpCode.SetReferenceField =>
+                mnemonic + " " +
+                instruction.Operand1.ToString(
+                    CultureInfo.InvariantCulture),
+
+            OpCode.NewObject =>
+                mnemonic + " c" +
+                instruction.Operand1.ToString(
+                    CultureInfo.InvariantCulture) +
+                ", " +
+                instruction.Operand2.ToString(
+                    CultureInfo.InvariantCulture),
+
+            OpCode.DefaultValue =>
+                mnemonic + " c" +
+                instruction.Operand1.ToString(
                     CultureInfo.InvariantCulture),
 
             OpCode.Convert =>

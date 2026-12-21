@@ -57,6 +57,9 @@
 可变长度数组:   [u8 18][elementType]
 固定长度数组:   [u8 19][elementType][u32 length]
 函数类型:       [u8 21][u32 parameterCount][parameterType]*[returnType]
+struct 类型:    [u8 27][string canonicalTypeName]
+class 类型:     [u8 28][string canonicalTypeName]
+内部引用类型:   [u8 29][targetType]
 ```
 
 标量编码如下：
@@ -89,7 +92,8 @@
 类型嵌套深度为 64 层。函数类型标签 21 后跟参数数量和每个参数的类型编码，
 最后是返回类型编码；参数类型必须是值类型，返回类型可以是 `void`。函数
 类型可以嵌套在参数/返回类型中。当前源语言开放可变长度数组 `T[]` 和固定
-长度数组 `[T; N]`，数组元素可以是标量类型、`Result<T>` 或函数类型；
+长度数组 `[T; N]`，数组元素可以是标量类型、用户 `struct`/`class`、
+`Result<T>` 或函数类型；
 函数类型数组和 `Result<T>` 数组使用类型值常量作为创建指令的元素类型
 描述符。嵌套数组由结构类型和字节码格式保留，供后续阶段使用。
 
@@ -97,6 +101,15 @@
 必须是值类型。`error` 和 `panicValue` 使用标量编码 23 和 25。数组元素
 也可以是 `Result<T>`，此时使用类型值常量作为元素描述符。数组元素类型
 仍不能是 `void` 或另一个数组。
+
+用户 `struct` 使用类型标签 27，`class` 使用 28，后面是完整的规范类型名
+（入口模块为 `TypeName`，导入模块为 `module.TypeName`）。字节码不保存
+字段名、字段类型布局或方法表；编译器在生成代码时把字段访问降为字段下标。
+类型值常量可以表示用户类型。内部引用类型标签 29 只用于实例方法的隐藏
+接收者参数：它的目标类型必须是用户 struct；`struct` 方法的接收者使用
+`ReferenceOf(structType)`，`class` 方法直接使用 class 类型。编译器内部的
+未解析用户类型占位符（TypeKind 26）没有字节码标签，模块校验和序列化都
+会拒绝它。
 
 泛型类型参数是编译器内部类型（TypeKind 22），没有字节码类型标签；泛型
 模板会在编译时单态化，模块中只能出现具体类型。模块校验会拒绝包含类型参数
@@ -108,11 +121,13 @@
 `void` 只能作为函数返回类型，数组不能作为常量。`type` 类型编码 20
 用于类型值本身，数组元素也可以使用它。类型值的负载可以是函数类型，
 使用标签 21 编码，也可以表示 `Result<T>`、`error` 和 `panicValue` 类型；
-函数值、Result 值、error 值和 panicValue 值本身是运行时值，不是常量。
+用户类型也可以作为类型值负载。函数值、Result 值、error 值、panicValue 值
+以及用户 struct/class 运行时值本身不是常量。
 
 模块格式版本仍为 1；只含标量类型的旧模块使用相同的标量编码。数组类型
 使用新增的 18/19 标签；类型值类型使用 20 标签；函数类型使用 21 标签。
 `Result<T>` 使用 24 标签；`error`/`panicValue` 使用标量标签 23/25。
+用户 `struct`/`class` 使用 27/28 标签，内部引用类型使用 29 标签。
 
 ## 4. 常量池
 
@@ -237,14 +252,21 @@ f64: [u8 type=16][u64 bits]
 - 函数名必须合法且唯一。源语言的重载函数在模块中使用唯一的内部名称
   （源名加 `$1`、`$2` 等后缀）；导入模块的顶层函数内部名为
   `模块名$函数名`（重载时再加 `$1`、`$2` 后缀）；匿名函数使用 `$fnN`
-  形式的内部名称；泛型函数实例在普通内部名后追加 `$gN`。函数表顺序为
-  `$script`，随后是各模块普通顶层函数（按
-  模块初始化依赖顺序，被导入模块在前、入口模块最后，模块内按源码顺序），
-  最后是泛型实例化函数和匿名函数，按绑定发现顺序追加。
+  形式的内部名称；泛型函数实例在普通内部名后追加 `$gN`；实例方法的内部名
+  为 `$method$` 加所属类型前缀（规范名中的 `.` 替换为 `$`）再加 `$方法名`。
+  函数表顺序为 `$script`，随后按模块初始化依赖顺序（被导入模块在前、入口
+  模块最后）为每个模块追加普通顶层函数和该模块各类型的实例方法（模块内
+  按源码声明顺序，类型的每个方法额外函数），最后是泛型实例化函数和匿名
+  函数，按绑定发现顺序追加。
 - 参数先占槽，随后是局部变量；参数和局部变量名在整个函数内必须唯一。
 - 参数类型不能是 `void`，返回类型可以是 `void`。
-- 参数、局部变量和返回类型都可以是数组类型或函数类型；类型使用第 3 节
-  的递归编码。
+- 参数、局部变量和返回类型都可以是数组、函数类型或用户类型；类型使用第
+  3 节的递归编码。实例方法把隐藏接收者作为第一个参数写入函数元数据：
+  `class` 方法参数类型为所属 class，`struct` 方法参数类型为
+  `ReferenceOf(structType)`；源码方法的参数排在其后。方法调用与普通函数
+  调用一样使用 `call`，接收者作为第一个实参，调用前由编译器保证 class
+  接收者非 null（struct 接收者由引用指令创建）。方法不会进入源语言的
+  函数值表，也不支持方法重载。
 - 函数至少包含一条指令。
 
 每条指令：
@@ -328,6 +350,17 @@ f64: [u8 type=16][u64 bits]
 | `0x3F` | `panic` | 0 | 弹出 string 并触发语言级 panic |
 | `0x40` | `recover` | 0 | 尝试恢复 panic，压入 `panicValue` |
 | `0x41` | `no_panic` | 0 | 压入 `noPanic` 值 |
+| `0x42` | `new_object` | 2 | 按类型值常量创建 struct/class 实例；类型常量索引、字段数量 |
+| `0x43` | `default_value` | 1 | 压入指定类型的默认值；类型常量索引 |
+| `0x44` | `check_not_null` | 0 | 检查栈顶 class 引用非 null；null 时触发语言级 panic |
+| `0x45` | `load_field` | 1 | 读取 struct/class 字段；字段下标 |
+| `0x46` | `store_field` | 1 | 写入 class 字段；字段下标 |
+| `0x47` | `set_struct_field` | 1 | 复制 struct 并替换字段，压入新 struct；字段下标 |
+| `0x48` | `load_reference` | 0 | 解引用内部 struct 引用，压入被引用的 struct 值 |
+| `0x49` | `set_reference_field` | 1 | 通过内部引用替换 struct 字段；字段下标 |
+| `0x4A` | `reference_local` | 1 | 创建指向当前函数局部变量槽的 struct 引用；槽索引 |
+| `0x4B` | `reference_global` | 1 | 创建指向全局变量槽的 struct 引用；全局槽索引 |
+| `0x4C` | `reference_outer` | 2 | 创建指向外层环境局部变量槽的 struct 引用；环境深度、槽索引 |
 
 操作数语义：
 
@@ -381,10 +414,11 @@ f64: [u8 type=16][u64 bits]
   `type` 值常量的索引，该类型值表示元素类型；第二个操作数是元素数量/
   固定长度。`array_repeat_type`/`array_repeat_fixed_type` 的第一个操作数
   同样是元素类型常量索引。元素类型必须是非数组值类型，包括函数类型和
-  `Result<T>`；创建这些数组时元素值必须匹配元素类型，固定长度数组的
-  默认元素为对应类型的默认值。其余数组操作对函数数组和 Result 数组同样
+  `Result<T>` 和用户类型；创建这些数组时元素值必须匹配元素类型，固定长度
+  数组从栈上取得全部元素，VM 不自动合成用户类型的默认元素。其余数组操作
+  对函数数组、Result 数组和用户类型数组同样
   适用，`contains`/`indexOf` 按值相等规则比较（函数按引用，Result 按状态
-  和负载）。`array_new`/`array_repeat`/固定数组指令的标量元素编码还包括
+  和负载，用户 struct 按字段、class 按引用身份）。`array_new`/`array_repeat`/固定数组指令的标量元素编码还包括
   `error`（23）和 `panicValue`（25）。
 - `result_ok` 的栈效果是 `[value] -> [Result]`；`result_err` 的栈效果是
   `[error] -> [Result]`，其类型常量必须是一个 `Result<T>` 类型值。
@@ -398,6 +432,33 @@ f64: [u8 type=16][u64 bits]
   `recover` 在直接由延迟调用上下文中调用且存在活动 panic 时清除 panic
   并压入该 panic 值，否则压入 `noPanic`；`no_panic` 压入 `noPanic`。
   未恢复的 panic 最终以运行时错误的形式报告，错误标签为 `panic`。
+- `new_object` 的第一个操作数是 `type` 值常量索引，必须表示用户 `struct`
+  或 `class`；第二个操作数是字段数量，从栈顶弹出对应数量的值，按声明顺序
+  构造实例并压入。`struct` 构造不可变值，`class` 构造可变引用。字节码不
+  保存字段类型布局，因此模块校验只检查类型常量；字段数量和字段下标在 VM
+  执行时检查。
+- `default_value` 的常量必须是有效类型值；它压入该类型的默认值。当前 VM
+  对需要在运行时保留字段布局的按值 `struct`（以及包含按值 struct 的固定
+  长度数组）不能合成默认值；编译器在构造用户类型的默认值时会显式生成
+  `new_object`、数组和字段构造指令，`default_value` 主要用于标量、函数、
+  Result、class 等不需要字段布局的默认值。
+- `check_not_null` 的栈效果是 `[class] -> [class]`；栈顶必须是 class 引用，
+  否则是运行时错误；若为 null 则触发可恢复的语言级 panic。
+- `load_field` 的栈效果是 `[receiver] -> [fieldValue]`，receiver 可以是
+  struct 或 class；class 为 null 时触发语言级 panic。`store_field` 只接受
+  class receiver，栈效果是 `[receiver, value] -> []`；`set_struct_field`
+  接受 struct 值，栈效果是 `[struct, value] -> [newStruct]`，通过复制实现
+  struct 值语义。字段下标从 0 开始，越界是运行时错误。
+- 内部 struct 引用类型只能指向用户 struct。`reference_local`/
+  `reference_global`/`reference_outer` 创建引用；`load_reference` 的栈效果
+  是 `[reference] -> [structValue]`；`set_reference_field` 的栈效果是
+  `[reference, value] -> []`，读取当前 struct、替换字段并写回引用。
+  引用不会暴露给源语言，主要用于 struct 实例方法的隐藏接收者和
+  `this.field = ...` 的写回。
+- 实例方法没有独立的调用操作码，使用普通 `call`，第一个实参是隐藏接收者。
+  class 方法的接收者是 class 引用，编译器在调用前生成 `check_not_null`；
+  struct 方法的接收者是内部引用，编译器从局部/全局/外层变量槽创建引用，
+  方法返回后修改通过引用写回调用方变量。
 - 数组是运行时引用值；旧式 `array_new`/`array_repeat`/`array_new_fixed`/
   `array_repeat_fixed` 的标量类型编码只用于标量元素类型，函数元素类型
   必须使用上面的 `*_type` 指令。嵌套数组的创建指令留到后续阶段。
@@ -490,7 +551,8 @@ for each function in function table order:
   `error` 和 `panicValue`）、全局名唯一、函数名唯一、
   参数/局部变量名在函数内唯一且都符合 `IdentifierRules`；
 - 模块类型（常量、全局变量、函数参数/返回/局部变量、类型值负载）不能
-  包含泛型类型参数；
+  包含泛型类型参数，也不能包含未解析的用户类型占位符；用户类型名必须
+  符合规范名格式（简单标识符或 `module.Type`）；
 - `result_err` 的常量必须指向一个 `Result<T>` 类型值常量；
 - 数组不能作为常量；`array_new`/`array_repeat`/`array_new_fixed`/
   `array_repeat_fixed` 的元素类型操作数必须是标量值类型编码，包含
@@ -498,8 +560,14 @@ for each function in function table order:
   `array_new_fixed_type`/`array_repeat_fixed_type` 的第一个操作数必须是
   有效常量索引且指向表示非数组值类型的 `type` 值常量；
 - `function_ref` 和 `make_closure` 的函数索引必须有效，`builtin_ref` 的
-  内置函数 ID 必须有效；`load_outer`/`store_outer` 的深度必须至少为 1；
+  内置函数 ID 必须有效；`load_outer`/`store_outer`/`reference_outer` 的深度
+  必须至少为 1；`reference_local`/`reference_global` 的槽索引必须在范围内；
+  `new_object`/`default_value` 的类型常量必须指向有效的 `type` 值常量，
+  `new_object` 还必须指向用户 `struct`/`class` 类型；
   函数表名称（重载内部名和匿名函数内部名）必须唯一；
+- 模块不保存字段布局，因此字段下标只检查非负整数，具体越界由 VM 运行时
+  检查；`new_object` 的字段数量也只做非负检查，实例实际字段数量由运行时
+  的字段读写边界检查保证；
 - 模块校验不执行静态栈类型检查；VM 在运行时检查操作数类型、栈形状、
   局部/全局初始化状态和函数返回约定；
 - 运行失败时，`.mlbc` 可通过调试信息定位到源文件；

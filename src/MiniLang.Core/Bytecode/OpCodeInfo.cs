@@ -79,7 +79,18 @@ public static class OpCodeInfo
         new(OpCode.Defer, "defer", 1),
         new(OpCode.Panic, "panic", 0),
         new(OpCode.Recover, "recover", 0),
-        new(OpCode.NoPanic, "no_panic", 0)
+        new(OpCode.NoPanic, "no_panic", 0),
+        new(OpCode.NewObject, "new_object", 2),
+        new(OpCode.DefaultValue, "default_value", 1),
+        new(OpCode.CheckNotNull, "check_not_null", 0),
+        new(OpCode.LoadField, "load_field", 1),
+        new(OpCode.StoreField, "store_field", 1),
+        new(OpCode.SetStructField, "set_struct_field", 1),
+        new(OpCode.LoadReference, "load_reference", 0),
+        new(OpCode.SetReferenceField, "set_reference_field", 1),
+        new(OpCode.ReferenceLocal, "reference_local", 1),
+        new(OpCode.ReferenceGlobal, "reference_global", 1),
+        new(OpCode.ReferenceOuter, "reference_outer", 2)
     ];
 
     private static readonly IReadOnlyList<OpCodeDefinition> DefinitionList =

@@ -59,6 +59,12 @@ internal sealed class Parser
                 continue;
             }
 
+            if (Check(TokenKind.Struct) || Check(TokenKind.Class))
+            {
+                items.Add(ParseTypeDeclaration());
+                continue;
+            }
+
             if (Check(TokenKind.Var))
             {
                 items.Add(ParseGlobalVariableDeclaration());
@@ -69,6 +75,113 @@ internal sealed class Parser
         }
 
         return new CompilationUnit(items, Current.Location);
+    }
+
+    private TypeDeclaration ParseTypeDeclaration()
+    {
+        Token keyword = Advance();
+        bool isClass = keyword.Kind == TokenKind.Class;
+        Token name = Expect(
+            TokenKind.Identifier,
+            isClass ? "class 名必须是标识符。" : "struct 名必须是标识符。");
+        Expect(
+            TokenKind.LeftBrace,
+            "类型声明后需要 '{'。");
+
+        var fields = new List<FieldDeclaration>();
+        var methods = new List<MethodDeclaration>();
+
+        while (!Check(TokenKind.RightBrace))
+        {
+            if (Check(TokenKind.EndOfFile))
+            {
+                throw Error(
+                    Current,
+                    "类型声明缺少 '}'。");
+            }
+
+            if (Check(TokenKind.Fn))
+            {
+                methods.Add(ParseMethodDeclaration());
+                continue;
+            }
+
+            Token fieldName = Expect(
+                TokenKind.Identifier,
+                "字段名必须是标识符。");
+            Expect(
+                TokenKind.Colon,
+                "字段名后需要 ':' 和类型。");
+            TypeSyntax fieldType = ParseType();
+            Expect(
+                TokenKind.Semicolon,
+                "字段声明后需要 ';'。");
+            fields.Add(new FieldDeclaration(
+                fieldName.Location,
+                fieldName.Text,
+                fieldName.Location,
+                fieldType));
+        }
+
+        Expect(
+            TokenKind.RightBrace,
+            "类型声明缺少 '}'。");
+
+        return new TypeDeclaration(
+            keyword.Location,
+            name.Text,
+            name.Location,
+            isClass,
+            fields,
+            methods);
+    }
+
+    private MethodDeclaration ParseMethodDeclaration()
+    {
+        Token fnToken = Advance();
+        Token name = Expect(
+            TokenKind.Identifier,
+            "方法名必须是标识符。");
+        Expect(
+            TokenKind.LeftParen,
+            "方法名后需要 '('。");
+
+        var parameters = new List<ParameterSyntax>();
+
+        if (!Check(TokenKind.RightParen))
+        {
+            do
+            {
+                Token parameterName = Expect(
+                    TokenKind.Identifier,
+                    "参数名必须是标识符。");
+                Expect(
+                    TokenKind.Colon,
+                    "参数名后需要 ':' 和类型。");
+                parameters.Add(new ParameterSyntax(
+                    parameterName.Location,
+                    parameterName.Text,
+                    ParseType()));
+            }
+            while (Match(TokenKind.Comma));
+        }
+
+        Expect(
+            TokenKind.RightParen,
+            "参数列表后需要 ')'。");
+        Expect(
+            TokenKind.Arrow,
+            "实例方法必须显式声明返回类型。");
+        TypeSyntax returnType = ParseType();
+        BlockStatement body = ParseBlockStatement();
+
+        return new MethodDeclaration(
+            fnToken.Location,
+            name.Text,
+            name.Location,
+            parameters,
+            returnType,
+            body);
     }
 
     private ImportDeclaration ParseImportDeclaration()
@@ -488,11 +601,12 @@ internal sealed class Parser
         if (Match(TokenKind.Equal))
         {
             if (expression is not IdentifierExpression &&
-                expression is not IndexExpression)
+                expression is not IndexExpression &&
+                expression is not MemberAccessExpression)
             {
                 throw Error(
                     expression.Location,
-                    "赋值左侧必须是变量名或数组下标。");
+                    "赋值左侧必须是变量名、数组下标或字段访问。");
             }
 
             Expression value = ParseExpression();
@@ -510,10 +624,15 @@ internal sealed class Parser
                     identifier.Name,
                     value,
                     identifier.Qualifier)
-                : new IndexAssignmentStatement(
-                    expression.Location,
-                    (IndexExpression)expression,
-                    value);
+                : expression is IndexExpression index
+                    ? new IndexAssignmentStatement(
+                        expression.Location,
+                        index,
+                        value)
+                    : new MemberAssignmentStatement(
+                        expression.Location,
+                        (MemberAccessExpression)expression,
+                        value);
         }
 
         if (consumeSemicolon)
@@ -738,18 +857,66 @@ internal sealed class Parser
     {
         Expression expression = ParsePrimary();
 
-        while (Check(TokenKind.LeftBracket))
+        while (true)
         {
-            Token openBracket = Advance();
-            Expression index = ParseExpression();
-            Expect(
-                TokenKind.RightBracket,
-                "数组下标后需要 ']'。");
+            if (Check(TokenKind.LeftBracket))
+            {
+                Token openBracket = Advance();
+                Expression index = ParseExpression();
+                Expect(
+                    TokenKind.RightBracket,
+                    "数组下标后需要 ']'。");
 
-            expression = new IndexExpression(
-                openBracket.Location,
-                expression,
-                index);
+                expression = new IndexExpression(
+                    openBracket.Location,
+                    expression,
+                    index);
+                continue;
+            }
+
+            if (Check(TokenKind.Dot))
+            {
+                Token dot = Advance();
+                Token member = Expect(
+                    TokenKind.Identifier,
+                    "'.' 后需要成员名。");
+
+                if (Match(TokenKind.LeftParen))
+                {
+                    var arguments = new List<Expression>();
+
+                    if (!Check(TokenKind.RightParen))
+                    {
+                        do
+                        {
+                            arguments.Add(ParseExpression());
+                        }
+                        while (Match(TokenKind.Comma));
+                    }
+
+                    Expect(
+                        TokenKind.RightParen,
+                        "方法调用需要 ')'。");
+                    expression = new MemberCallExpression(
+                        dot.Location,
+                        expression,
+                        member.Text,
+                        member.Location,
+                        arguments);
+                }
+                else
+                {
+                    expression = new MemberAccessExpression(
+                        dot.Location,
+                        expression,
+                        member.Text,
+                        member.Location);
+                }
+
+                continue;
+            }
+
+            break;
         }
 
         return expression;
@@ -826,6 +993,21 @@ internal sealed class Parser
             case TokenKind.LeftBracket:
                 return ParseArrayLiteral();
 
+            case TokenKind.Null:
+            {
+                Token token = Advance();
+                return new NullLiteralExpression(token.Location);
+            }
+
+            case TokenKind.This:
+            {
+                Token token = Advance();
+                return new ThisExpression(token.Location);
+            }
+
+            case TokenKind.New:
+                return ParseNewExpression();
+
             case TokenKind.Identifier:
                 return ParseIdentifierOrCall();
 
@@ -842,6 +1024,47 @@ internal sealed class Parser
             default:
                 throw Error(Current, "此处需要表达式。");
         }
+    }
+
+    private Expression ParseNewExpression()
+    {
+        Token keyword = Advance();
+        Token typeName = Expect(
+            TokenKind.Identifier,
+            "new 后需要类型名。");
+        string fullName = typeName.Text;
+
+        if (Match(TokenKind.Dot))
+        {
+            Token qualifiedName = Expect(
+                TokenKind.Identifier,
+                "'.' 后需要类型名。");
+            fullName += "." + qualifiedName.Text;
+        }
+
+        Expect(
+            TokenKind.LeftParen,
+            "new 后的类型名需要 '(' 和字段实参。");
+
+        var arguments = new List<Expression>();
+
+        if (!Check(TokenKind.RightParen))
+        {
+            do
+            {
+                arguments.Add(ParseExpression());
+            }
+            while (Match(TokenKind.Comma));
+        }
+
+        Expect(
+            TokenKind.RightParen,
+            "new 类型构造需要 ')'。");
+
+        return new NewExpression(
+            keyword.Location,
+            TypeRef.UserTypeReferenceOf(fullName),
+            arguments);
     }
 
     private Expression ParseFunctionLiteral()
@@ -1087,6 +1310,28 @@ internal sealed class Parser
                 typeParameter);
         }
 
+        if (token.Kind == TokenKind.Identifier)
+        {
+            TypeRef namedType = ParseNamedUserTypeReference();
+
+            if (Match(TokenKind.LeftBracket))
+            {
+                Expect(
+                    TokenKind.RightBracket,
+                    "可变长度数组类型需要 '[]'。");
+                namedType = TypeRef.DynamicArrayOf(namedType);
+
+                if (Check(TokenKind.LeftBracket))
+                {
+                    throw Error(
+                        Current,
+                        "暂不支持嵌套数组类型。");
+                }
+            }
+
+            return new TypeSyntax(token.Location, namedType);
+        }
+
         if (token.Kind == TokenKind.LeftParen)
         {
             TypeRef functionElementType =
@@ -1185,6 +1430,11 @@ internal sealed class Parser
             return TypeRef.TypeParameterOf(token.Text);
         }
 
+        if (token.Kind == TokenKind.Identifier)
+        {
+            return ParseNamedUserTypeReference();
+        }
+
         if (token.Kind == TokenKind.ResultType)
         {
             return ParseResultType();
@@ -1210,6 +1460,31 @@ internal sealed class Parser
         }
 
         return elementType;
+    }
+
+    private TypeRef ParseNamedUserTypeReference()
+    {
+        Token first = Expect(
+            TokenKind.Identifier,
+            "此处需要类型名。");
+        string name = first.Text;
+
+        if (Match(TokenKind.Dot))
+        {
+            Token qualified = Expect(
+                TokenKind.Identifier,
+                "'.' 后需要类型名。");
+            name += "." + qualified.Text;
+        }
+
+        if (Check(TokenKind.Dot))
+        {
+            throw Error(
+                Current,
+                "用户类型名最多只能包含一个模块限定。");
+        }
+
+        return TypeRef.UserTypeReferenceOf(name);
     }
 
     private TypeSyntax ParseFunctionType()

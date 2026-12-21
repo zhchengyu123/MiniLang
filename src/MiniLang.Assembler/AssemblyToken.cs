@@ -16,6 +16,8 @@ internal enum AssemblyTokenKind
     RightBracket,
     Semicolon,
     Equals,
+    Dot,
+    Ampersand,
     Arrow,
     Less,
     Greater,

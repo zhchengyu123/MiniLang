@@ -122,6 +122,12 @@ internal static class GenericSpecializer
                 Substitute(argument, typeArguments));
         }
 
+        if (type.IsReference && type.ElementType is not null)
+        {
+            return TypeRef.ReferenceOf(
+                Substitute(type.ElementType, typeArguments));
+        }
+
         return type;
     }
 
@@ -232,6 +238,16 @@ internal static class GenericSpecializer
                         typeArguments),
                     CloneExpression(
                         indexAssignment.Value,
+                        typeArguments)),
+
+            MemberAssignmentStatement memberAssignment =>
+                new MemberAssignmentStatement(
+                    memberAssignment.Location,
+                    (MemberAccessExpression)CloneExpression(
+                        memberAssignment.Target,
+                        typeArguments),
+                    CloneExpression(
+                        memberAssignment.Value,
                         typeArguments)),
 
             ExpressionStatement expressionStatement =>
@@ -368,6 +384,36 @@ internal static class GenericSpecializer
                 index.Location,
                 CloneExpression(index.Array, typeArguments),
                 CloneExpression(index.Index, typeArguments)),
+
+            MemberAccessExpression access => new MemberAccessExpression(
+                access.Location,
+                CloneExpression(access.Target, typeArguments),
+                access.MemberName,
+                access.MemberLocation),
+
+            MemberCallExpression call => new MemberCallExpression(
+                call.Location,
+                CloneExpression(call.Target, typeArguments),
+                call.MemberName,
+                call.MemberLocation,
+                call.Arguments
+                    .Select(argument =>
+                        CloneExpression(argument, typeArguments))
+                    .ToArray()),
+
+            NewExpression creation => new NewExpression(
+                creation.Location,
+                Substitute(creation.NamedType, typeArguments),
+                creation.Arguments
+                    .Select(argument =>
+                        CloneExpression(argument, typeArguments))
+                    .ToArray()),
+
+            NullLiteralExpression nullLiteral =>
+                new NullLiteralExpression(nullLiteral.Location),
+
+            ThisExpression thisExpression =>
+                new ThisExpression(thisExpression.Location),
 
             _ => throw new InvalidOperationException(
                 "未知的表达式节点。")

@@ -21,6 +21,9 @@ internal sealed class ModuleBinding
 
     public Dictionary<string, GlobalVariableSymbol> GlobalsByName { get; } =
         new(StringComparer.Ordinal);
+
+    public Dictionary<string, TypeSymbol> TypesByName { get; } =
+        new(StringComparer.Ordinal);
 }
 
 /// <summary>泛型函数的模板信息及其单态化缓存。</summary>

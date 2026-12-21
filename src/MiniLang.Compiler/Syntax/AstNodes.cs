@@ -94,6 +94,99 @@ internal sealed class GlobalVariableDeclaration : TopLevelItem
     public GlobalVariableSymbol? Symbol { get; set; }
 }
 
+internal sealed class TypeDeclaration : TopLevelItem
+{
+    public TypeDeclaration(
+        SourceLocation location,
+        string name,
+        SourceLocation nameLocation,
+        bool isClass,
+        IReadOnlyList<FieldDeclaration> fields,
+        IReadOnlyList<MethodDeclaration> methods)
+        : base(location)
+    {
+        ArgumentNullException.ThrowIfNull(fields);
+        ArgumentNullException.ThrowIfNull(methods);
+
+        Name = name;
+        NameLocation = nameLocation;
+        IsClass = isClass;
+        Fields = fields.ToArray();
+        Methods = methods.ToArray();
+    }
+
+    public string Name { get; }
+
+    public SourceLocation NameLocation { get; }
+
+    public bool IsClass { get; }
+
+    public IReadOnlyList<FieldDeclaration> Fields { get; }
+
+    public IReadOnlyList<MethodDeclaration> Methods { get; }
+
+    public TypeSymbol? Symbol { get; set; }
+}
+
+internal sealed class FieldDeclaration : AstNode
+{
+    public FieldDeclaration(
+        SourceLocation location,
+        string name,
+        SourceLocation nameLocation,
+        TypeSyntax type)
+        : base(location)
+    {
+        ArgumentNullException.ThrowIfNull(type);
+        Name = name;
+        NameLocation = nameLocation;
+        Type = type;
+    }
+
+    public string Name { get; }
+
+    public SourceLocation NameLocation { get; }
+
+    public TypeSyntax Type { get; }
+
+    public FieldSymbol? Symbol { get; set; }
+}
+
+internal sealed class MethodDeclaration : AstNode
+{
+    public MethodDeclaration(
+        SourceLocation location,
+        string name,
+        SourceLocation nameLocation,
+        IReadOnlyList<ParameterSyntax> parameters,
+        TypeSyntax returnType,
+        BlockStatement body)
+        : base(location)
+    {
+        ArgumentNullException.ThrowIfNull(parameters);
+        ArgumentNullException.ThrowIfNull(returnType);
+        ArgumentNullException.ThrowIfNull(body);
+
+        Name = name;
+        NameLocation = nameLocation;
+        Parameters = parameters.ToArray();
+        ReturnTypeSyntax = returnType;
+        Body = body;
+    }
+
+    public string Name { get; }
+
+    public SourceLocation NameLocation { get; }
+
+    public IReadOnlyList<ParameterSyntax> Parameters { get; }
+
+    public TypeSyntax ReturnTypeSyntax { get; }
+
+    public BlockStatement Body { get; }
+
+    public FunctionSymbol? Symbol { get; set; }
+}
+
 internal sealed class TopLevelStatementItem : TopLevelItem
 {
     public TopLevelStatementItem(Statement statement)
@@ -173,6 +266,20 @@ internal sealed class TypeSyntax : AstNode
         {
             throw new InvalidOperationException(
                 "类型语法已经解析。");
+        }
+
+        Type = type;
+    }
+
+    /// <summary>在解析用户类型名时替换已构造的类型。</summary>
+    public void ReplaceResolvedType(TypeRef type)
+    {
+        ArgumentNullException.ThrowIfNull(type);
+
+        if (TypeExpression is not null)
+        {
+            throw new InvalidOperationException(
+                "类型表达式不能替换为已解析类型。");
         }
 
         Type = type;
@@ -363,6 +470,12 @@ internal sealed class AssignmentStatement : Statement
     public VariableSymbol? Target { get; set; }
 
     public int CaptureDepth { get; set; }
+
+    public FieldSymbol? Field { get; set; }
+
+    public VariableSymbol? FieldReceiver { get; set; }
+
+    public int FieldReceiverCaptureDepth { get; set; }
 }
 
 internal sealed class IndexAssignmentStatement : Statement
@@ -382,6 +495,28 @@ internal sealed class IndexAssignmentStatement : Statement
     public IndexExpression Target { get; }
 
     public Expression Value { get; }
+}
+
+internal sealed class MemberAssignmentStatement : Statement
+{
+    public MemberAssignmentStatement(
+        SourceLocation location,
+        MemberAccessExpression target,
+        Expression value)
+        : base(location)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        ArgumentNullException.ThrowIfNull(value);
+        Target = target;
+        Value = value;
+    }
+
+    public MemberAccessExpression Target { get; }
+
+    public Expression Value { get; }
+
+    /// <summary>赋值目标如果是字段，表示该字段。</summary>
+    public FieldSymbol? Field { get; set; }
 }
 
 internal sealed class ExpressionStatement : Statement
@@ -512,6 +647,12 @@ internal sealed class IdentifierExpression : Expression
     public FunctionSymbol? UserFunction { get; set; }
 
     public BuiltinDescriptor? Builtin { get; set; }
+
+    public FieldSymbol? Field { get; set; }
+
+    public VariableSymbol? FieldReceiver { get; set; }
+
+    public int FieldReceiverCaptureDepth { get; set; }
 }
 
 internal sealed class NoPanicExpression : Expression
@@ -626,6 +767,13 @@ internal sealed class CallExpression : Expression
     public VariableSymbol? IndirectVariable { get; set; }
 
     public int IndirectCaptureDepth { get; set; }
+
+    /// <summary>方法调用时解析到的实例方法（接收者作为隐藏的首个实参）。</summary>
+    public FunctionSymbol? Method { get; set; }
+
+    public VariableSymbol? MethodReceiverVariable { get; set; }
+
+    public int MethodReceiverCaptureDepth { get; set; }
 }
 
 internal sealed class FunctionLiteralExpression : Expression
@@ -703,4 +851,96 @@ internal sealed class IndexExpression : Expression
     public Expression Array { get; }
 
     public Expression Index { get; }
+}
+
+internal sealed class MemberAccessExpression : Expression
+{
+    public MemberAccessExpression(
+        SourceLocation location,
+        Expression target,
+        string memberName,
+        SourceLocation memberLocation)
+        : base(location)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        Target = target;
+        MemberName = memberName;
+        MemberLocation = memberLocation;
+    }
+
+    public Expression Target { get; }
+
+    public string MemberName { get; }
+
+    public SourceLocation MemberLocation { get; }
+
+    public FieldSymbol? Field { get; set; }
+}
+
+internal sealed class MemberCallExpression : Expression
+{
+    public MemberCallExpression(
+        SourceLocation location,
+        Expression target,
+        string memberName,
+        SourceLocation memberLocation,
+        IReadOnlyList<Expression> arguments)
+        : base(location)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        ArgumentNullException.ThrowIfNull(arguments);
+        Target = target;
+        MemberName = memberName;
+        MemberLocation = memberLocation;
+        Arguments = arguments.ToArray();
+    }
+
+    public Expression Target { get; }
+
+    public string MemberName { get; }
+
+    public SourceLocation MemberLocation { get; }
+
+    public IReadOnlyList<Expression> Arguments { get; }
+
+    public FunctionSymbol? Method { get; set; }
+}
+
+internal sealed class NewExpression : Expression
+{
+    public NewExpression(
+        SourceLocation location,
+        TypeRef namedType,
+        IReadOnlyList<Expression> arguments)
+        : base(location)
+    {
+        ArgumentNullException.ThrowIfNull(namedType);
+        ArgumentNullException.ThrowIfNull(arguments);
+        NamedType = namedType;
+        Arguments = arguments.ToArray();
+    }
+
+    public TypeRef NamedType { get; }
+
+    public IReadOnlyList<Expression> Arguments { get; }
+
+    public TypeSymbol? Symbol { get; set; }
+}
+
+internal sealed class NullLiteralExpression : Expression
+{
+    public NullLiteralExpression(SourceLocation location)
+        : base(location)
+    {
+    }
+}
+
+internal sealed class ThisExpression : Expression
+{
+    public ThisExpression(SourceLocation location)
+        : base(location)
+    {
+    }
+
+    public VariableSymbol? Receiver { get; set; }
 }

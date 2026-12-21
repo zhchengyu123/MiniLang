@@ -140,6 +140,32 @@ internal sealed partial class Binder
             "未导入的模块 '" + qualifier + "'。");
     }
 
+    private bool TryResolveImportedModule(
+        string qualifier,
+        out ModuleBinding? binding)
+    {
+        binding = null;
+        ModuleBinding? current = _currentModule;
+
+        if (current is null)
+        {
+            return false;
+        }
+
+        if (current.Source.ImportsByName.TryGetValue(
+                qualifier,
+                out SourceModule? imported) &&
+            _moduleBindings.TryGetValue(
+                imported,
+                out ModuleBinding? found))
+        {
+            binding = found;
+            return true;
+        }
+
+        return false;
+    }
+
     private void PushScope()
     {
         if (_context is null)

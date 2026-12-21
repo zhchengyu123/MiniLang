@@ -18,6 +18,7 @@
 - 关键字不能作为标识符：
    `var`、`fn`、`if`、`else`、`while`、`for`、`return`、
    `defer`、`break`、`continue`、`true`、`false`、`noPanic`、
+   `struct`、`class`、`new`、`null`、`this`、
    `Result`、`int`、`real`、
    `bool`、`string`、`void`、`i8`、`i16`、`i32`、`i64`、`i128`、
    `u8`、`u16`、`u32`、`u64`、`u128`、`f32`、`f64`、`char`、`type`、
@@ -54,11 +55,15 @@
 
 ```text
 Program        := TopLevelItem*
-TopLevelItem   := ImportDecl | FunctionDecl | GlobalVarDecl | Statement
+TopLevelItem   := ImportDecl | FunctionDecl | TypeDecl
+                | GlobalVarDecl | Statement
 ImportDecl     := "import" StringLiteral ";"
 
 FunctionDecl   := "fn" Ident [ "<" TypeParameterList ">" ]
                   "(" [ ParameterList ] ")" [ "->" Type ] Block
+TypeDecl       := ("struct" | "class") Ident "{" (FieldDecl | MethodDecl)* "}"
+FieldDecl      := Ident ":" Type ";"
+MethodDecl     := "fn" Ident "(" [ ParameterList ] ")" "->" Type Block
 TypeParameterList := Ident ("," Ident)*
 ParameterList  := Parameter ("," Parameter)*
 Parameter      := Ident ":" Type
@@ -66,14 +71,17 @@ GlobalVarDecl  := "var" Ident [ ":" Type ] "=" Expression ";"
 
 Type           := ScalarType [ "[]" ]
                 | ResultType [ "[]" ]
+                | UserTypeName [ "[]" ]
                 | "[" ArrayElementType ";" IntegerLiteral "]"
                 | "(" FunctionType ")" "[]"
                 | "typeof" "(" Expression ")"
                 | FunctionType
                 | TypeParameter
 TypeParameter   := Ident   // 仅限泛型函数的作用域内
+UserTypeName   := Ident [ "." Ident ]
 ResultType     := "Result" "<" Type ">"
-ArrayElementType := ScalarType | ResultType | "(" FunctionType ")"
+ArrayElementType := ScalarType | UserTypeName | ResultType
+                  | "(" FunctionType ")"
 FunctionType   := "fn" "(" [ TypeList ] ")" "->" Type
 TypeList       := Type ("," Type)*
 ScalarType     := "int" | "real" | "bool" | "string" | "void"
@@ -108,8 +116,10 @@ DeferStmt      := "defer" Expression ";"
                 // 表达式必须是函数调用
 BreakStmt      := "break" ";"
 ContinueStmt   := "continue" ";"
-AssignmentStmt := (QualifiedIdent | Postfix) "=" Expression ";"
-                // 赋值左侧只允许变量名、模块成员名或下标表达式
+AssignmentStmt := (Ident | MemberAccess | IndexAccess) "=" Expression ";"
+                // 赋值左侧只允许变量名、模块成员名、字段访问或下标表达式
+MemberAccess   := Postfix "." Ident
+IndexAccess    := Postfix "[" Expression "]"
 ExpressionStmt := Expression ";"
 
 Expression     := LogicalOr
@@ -121,21 +131,24 @@ Additive       := Multiplicative ( ( "+" | "-" ) Multiplicative )*
 Multiplicative := Unary ( ( "*" | "/" | "%" ) Unary )*
 Unary          := ( "-" | "!" ) Unary | Power
 Power          := Postfix [ "**" Unary ]
-Postfix        := Primary ( "[" Expression "]" )*
-QualifiedIdent := Ident | Ident "." Ident
+Postfix        := Primary ( "[" Expression "]" | "." Ident [ "(" [ ExpressionList ] ")" ] )*
 Primary        := IntLiteral
                 | RealLiteral
                 | CharLiteral
                 | "true" | "false"
                 | "noPanic"
+                | "null"
+                | "this"
                 | StringLiteral
-                | QualifiedIdent
-                | QualifiedIdent "(" [ ExpressionList ] ")"
+                | Ident
+                | Ident "(" [ ExpressionList ] ")"
                 | "(" Expression ")"
                 | ScalarType "(" Expression ")"
                 | "typeof" "(" Expression ")"
                 | "fn" "(" [ ParameterList ] ")" [ "->" Type ] Block
+                | NewExpr
                 | ArrayLiteral
+NewExpr        := "new" UserTypeName "(" [ ExpressionList ] ")"
 ArrayLiteral   := "[" [ ExpressionList ] "]"
                 | "[" Expression ";" Expression "]"
 ExpressionList := Expression ("," Expression)*
@@ -146,8 +159,9 @@ ExpressionList := Expression ("," Expression)*
 - `void` 只能作为函数返回类型，不能作为参数或变量类型。
 - 类型名后跟括号是显式类型转换，例如 `i32(1)`、`f64(x)`、`char(65)`；
   转换规则见 2.4 节。
-- 当前不支持嵌套数组类型；数组元素类型可以是标量类型、`Result<T>` 或
-  函数类型。`Result<T>` 数组写作 `Result<T>[]` 或 `[Result<T>; N]`。函数
+- 当前不支持嵌套数组类型；数组元素类型可以是标量类型、用户定义的
+  `struct`/`class`、`Result<T>` 或函数类型。用户类型数组写作 `Point[]`
+  或 `[Point; N]`；`Result<T>` 数组写作 `Result<T>[]` 或 `[Result<T>; N]`。函数
   类型作为数组元素时必须写括号：可变长度写作 `(fn(...) -> ...)[]`，
   固定长度写作 `[(fn(...) -> ...); N]`；`fn(...) -> T[]` 仍表示返回数组
   的函数。数组元素类型不能是 `void`。`[T; N]` 中的 `N` 必须是非负整数
@@ -172,24 +186,28 @@ ExpressionList := Expression ("," Expression)*
 - `Result<T>` 是内置联合类型，值是 `Ok(T)` 或 `Err(error)`；`error` 是
   保存错误消息的值类型；`panicValue` 是带“无 panic”状态的 panic/recover
   值类型。`noPanic` 是 `panicValue` 的常量。`defer` 后的表达式必须是
-  函数调用；`panic` 和 `recover` 是保留的内建函数名。详见 5.8 和 5.9 节。
+  函数调用；`panic` 和 `recover` 是保留的内建函数名。详见 5.9 和 5.10 节。
 - `import "路径";` 只能出现在文件开头、其他声明或语句之前；路径相对于当前
   源文件解析。每个 `.ml` 文件是一个模块，模块名取文件名的词干（不含扩展名）。
   模块名必须是合法的源码标识符，不能包含 `$`，也不能是关键字或类型名。
   模块之间不允许循环导入，同一模块重复导入以及不同文件使用相同模块名都是
   编译错误。
-- 所有模块的顶层函数和全局变量默认导出；跨模块访问使用 `模块名.函数名`、
-  `模块名.全局变量名`。只能通过本文件直接 import 的模块名访问；不支持别名、
-  导入项列表或显式可见性修饰。导入模块只能包含函数声明、全局变量声明和
-  `import`，不能包含顶层执行语句；入口文件可以有顶层语句。
+- 所有模块的顶层类型、函数和全局变量默认导出；跨模块访问使用
+  `模块名.函数名`、`模块名.全局变量名`，类型位置和 `new` 中使用
+  `模块名.类型名`。只能通过本文件直接 import 的模块名访问；不支持别名、
+  导入项列表或显式可见性修饰。导入模块只能包含类型声明、函数声明、
+  全局变量声明和 `import`，不能包含顶层执行语句；入口文件可以有顶层语句。
 - 泛型函数声明在函数名后写 `<T, U>` 类型参数列表，例如
-  `fn identity<T>(value: T) -> T { return value; }`；类型参数只在对应函数
-  的签名和函数体内可见。第一版不支持泛型匿名函数、泛型类型或泛型重载，
+   `fn identity<T>(value: T) -> T { return value; }`；类型参数只在对应函数
+  的签名和函数体内可见。第一版不支持泛型匿名函数、泛型类型定义（包括泛型
+  `struct`/`class`）或泛型重载，
   也不支持调用时显式写类型实参；详见 5.7 节。
 - 数组字面量 `[e1, e2, ...]` 和重复初始化 `[value; count]` 见 2.5 节；
   空数组字面量 `[]` 必须有明确的目标类型。
-- 下标读写使用 `a[i]` / `a[i] = value;`；下标表达式可以出现在任何表达式
-  位置，赋值左侧只允许变量名或下标表达式。
+- 下标读写使用 `a[i]` / `a[i] = value;`；成员读写使用 `obj.field`，实例方法
+  调用使用 `obj.method(args...)`。字段可以出现在任何表达式位置；赋值左侧
+  只允许变量名、模块全局变量、字段访问或下标表达式，且 `struct` 字段写入
+  受 5.8 节所述接收者限制。
 - `var` 声明必须带初始化器；没有“只声明、稍后赋值”的局部变量语法。
 - 命名函数声明只能出现在顶层，不能嵌套在函数或块中；匿名函数表达式可以
   嵌套在表达式中。
@@ -218,13 +236,16 @@ ExpressionList := Expression ("," Expression)*
 | `Result<T>` | 内置联合类型，值为 `Ok(T)` 或 `Err(error)`；`T` 必须是值类型 |
 | `error` | 错误值类型，保存错误消息；`error("msg")` 构造，支持相等比较 |
 | `panicValue` | panic/recover 值类型；带“无 panic”状态，支持相等比较；常量 `noPanic` |
+| `struct` 类型 `S` | 用户定义的值类型，字段和实例方法见 5.8 节；值复制语义，不能为 `null` |
+| `class` 类型 `C` | 用户定义的引用类型，字段和实例方法见 5.8 节；引用身份语义，可为 `null` |
 | `fn(T1, T2, ...) -> R` | 函数类型，参数不能为 `void`，返回类型可为 `void`；参数/返回类型可嵌套函数类型 |
-| `T[]` | 可变长度数组，元素类型为标量类型、`Result<T>` 或函数类型（函数元素写作 `(fn...)`），不能是 `void` |
-| `[T; N]` | 固定长度数组，长度为编译期常量 `N`；`T` 是标量、`Result<T>` 或函数类型，`N` 是非负 32 位整数 |
+| `T[]` | 可变长度数组，元素类型为标量类型、用户类型、`Result<T>` 或函数类型（函数元素写作 `(fn...)`），不能是 `void` |
+| `[T; N]` | 固定长度数组，长度为编译期常量 `N`；`T` 是标量、用户类型、`Result<T>` 或函数类型，`N` 是非负 32 位整数 |
 | `void` | 没有值；只能用于函数返回类型 |
 
-类型系统使用结构类型表示：数组类型由元素类型和可选的固定长度组成，
-函数类型由参数类型列表和返回类型组成。
+数组类型由元素类型和可选的固定长度组成，函数类型由参数类型列表和返回
+类型组成；`Result<T>` 是内置泛型类型；用户定义的 `struct`/`class` 使用
+模块限定的名义身份，`struct` 与 `class` 即使字段相同也是不同类型。
 当前源语言开放可变长度数组 `T[]`、固定长度数组 `[T; N]` 和函数类型
 数组；嵌套数组结构已经由核心类型与字节码类型编码保留，但尚未开放源码
 语法。
@@ -241,6 +262,8 @@ ExpressionList := Expression ("," Expression)*
 `panicValue` 和 `error` 之间没有其它隐式或显式转换。
 函数值之间只有函数类型完全相同才可赋值、传递或返回，不存在函数类型
 之间的隐式或显式转换。
+用户定义类型之间没有隐式或显式转换，也没有继承关系；`null` 只能出现在
+目标类型为 `class` 的上下文中（见 5.8 节）。
 显式转换使用类型转换语法 `i32(expr)`、`f64(expr)`、`char(expr)` 等；
 原来的 `toInt`/`toReal` 内置函数仍然保留。转换规则见 2.4 节。
 
@@ -331,10 +354,11 @@ ExpressionList := Expression ("," Expression)*
 
 `T` 可以是除 `void` 外的任一标量类型：`int`、`real`、`bool`、`string`、
 `i8`..`i128`、`u8`..`u128`、`f32`、`f64`、`char`、`type`，也可以是函数
-类型。函数类型作为数组元素时必须加括号，例如
+类型、`Result<T>` 或用户定义的 `struct`/`class` 类型。函数类型作为数组元素时必须加括号，例如
 `(fn(i32) -> i32)[]` 和 `[(fn(i32) -> i32); 2]`；`fn(i32) -> i32[]` 仍
 表示返回数组的函数。当前暂不支持嵌套数组（例如 `T[][]` 或
-`[[T; N]; M]`）。
+`[[T; N]; M]`）。读取 `struct` 数组元素得到 struct 值（按值复制）；
+`class` 数组元素保存引用，默认元素为 `null`。
 
 - 数组是引用值。赋值、传参和返回复制的是数组引用，不会复制元素；通过
   任意别名修改元素，其他引用都能看到同样的变化。
@@ -377,6 +401,8 @@ ExpressionList := Expression ("," Expression)*
   捕获环境）；函数数组元素可以保存命名函数、内置函数值、匿名函数和闭包。
 - `Result<T>` 和 `panicValue` 也可以作为数组元素；`contains`/`indexOf`
   使用其相等规则（Result 按状态和负载，panicValue 按状态和消息）。
+- 用户 `struct`/`class` 可以作为数组元素；`contains`/`indexOf` 使用
+  5.8 节的相等规则（`struct` 按字段，`class` 按引用身份）。
 - 不同类型（包括不同固定长度）之间不能隐式或显式转换，例如
   `[i32; 2]` 不能赋给 `i32[]` 或 `[i32; 3]`。
 - 当前数组不支持 `==`/`!=`，不能作为 `print`/`toString` 的参数，也不能
@@ -436,13 +462,14 @@ math.factor = 4;
   编译错误。
 - 同一文件重复导入、导入自己、循环导入（`a -> b -> a`）都是编译错误。
   菱形依赖只加载和初始化一次。
-- 所有顶层函数和全局变量均默认导出；当前源语言没有用户自定义类型，因此
-  可跨模块访问的是函数和全局变量。访问形式为 `模块名.成员名`；不能
-  直接访问传递依赖，必须先在本文件 import 该模块。没有别名、`export` 或
-  私有可见性修饰。
-- 只能在表达式和语句中使用模块限定名读取函数值、调用函数、读写全局变量；
-  有限定的调用和函数值同样遵守重载、目标函数类型和函数类型推导规则。
-- 导入模块只允许函数声明、全局变量声明和 `import`；`import` 之外的顶层
+- 所有顶层类型、函数和全局变量均默认导出。函数和全局变量用
+  `模块名.成员名` 访问；用户类型在类型位置和 `new` 中用
+  `模块名.类型名` 访问。不能直接访问传递依赖，必须先在本文件 import
+  该模块。没有别名、`export` 或私有可见性修饰。
+- 模块限定名在表达式和语句中用于读取函数值、调用函数和读写全局变量，在
+  类型位置和 `new` 中用于引用导入模块的用户类型；有限定的调用和函数值
+  同样遵守重载、目标函数类型和函数类型推导规则。
+- 导入模块只允许类型声明、函数声明、全局变量声明和 `import`；`import` 之外的顶层
   执行语句（表达式语句、控制流语句、顶层块等）是编译错误。只有入口文件
   可以包含顶层执行语句。
 - 导入模块的全局变量初始化按依赖优先顺序执行：先执行被导入模块的全局
@@ -727,7 +754,8 @@ print(identity(1.5));
 print(apply(increment, 3));
 ```
 
-- 第一版只支持顶层命名泛型函数。泛型匿名函数、泛型类型定义/结构体、类型
+- 第一版只支持顶层命名泛型函数。泛型匿名函数、泛型类型定义（包括泛型
+  `struct`/`class`）、类型
   约束、接口以及泛型函数重载都不支持；调用时不能显式写类型实参（例如
   `identity<i32>(1)` 不是支持的语法）。
 - 泛型函数必须显式声明返回类型；签名中不能使用 `typeof` 类型表达式（函数
@@ -771,7 +799,97 @@ print(apply(increment, 3));
 - 导入模块中的泛型函数通过 `模块名.函数名` 调用或作为函数值使用；类型推导
   和单态化规则相同。
 
-### 5.8 Result&lt;T&gt;、error 与内建结果函数
+### 5.8 struct 与 class
+
+`struct` 和 `class` 是顶层用户类型声明，包含字段和实例方法：
+
+```ml
+struct Point {
+    x: i32;
+    y: i32;
+
+    fn sum() -> i32 {
+        return this.x + this.y;
+    }
+
+    fn move(dx: i32) -> void {
+        this.x = this.x + dx;
+    }
+}
+
+class Person {
+    name: string;
+    age: i32;
+
+    fn birthday() -> void {
+        this.age = this.age + 1;
+    }
+}
+```
+
+当前版本的设计与限制：
+
+- `struct` 是值类型：复制、传参、返回和读取数组元素时复制字段值，修改副本
+  不影响原值。`class` 是引用类型：赋值、传参和返回复制引用，多个引用指向
+  同一实例；`class` 引用可以为 `null`，`struct` 不能为 `null`。
+- 类型成员包括字段（`name: Type;`）和实例方法
+  （`fn name(params...) -> ReturnType { ... }`）。字段和方法都公开；同一类型
+  内字段名和方法名不能重复，方法不能重载。方法必须显式声明返回类型。
+- 字段类型、方法参数和方法返回类型必须直接写出类型名；当前不允许在这些
+  位置使用 `typeof` 类型表达式（顶层函数签名、局部变量和匿名函数类型仍
+  支持 `typeof` 类型表达式）。
+- 第一版不支持继承、接口、多态、静态成员、可见性修饰符、显式构造函数、
+  字段初始化器、泛型 `struct`/`class`、泛型方法或嵌套类型。方法不是一等
+  值，不能取方法引用或把方法作为函数值传递；`defer` 暂不支持实例方法调用。
+- `new Type(args...)` 按字段声明顺序提供位置实参；只需给出前 `0..N` 个
+  字段，省略的尾部字段使用默认值。`new Type()` 等价于所有字段都用默认值。
+  不支持 `new Type { field = value }` 对象初始化器。
+- 字段默认值：数值为零、`bool` 为 `false`、`string` 为空串，动态数组为空，
+  固定数组递归填充元素默认值，`class` 为 `null`，`struct` 递归使用字段
+  默认值，函数值为空函数，`Result<T>` 为 `Err(error(""))`，`error` 为空
+  错误，`panicValue` 为 `noPanic`，`type` 为 `void`。
+- 实例方法内通过 `this.field` 读写字段、通过 `this.method(...)` 调用同一
+  类型的方法；不支持省略 `this.` 的字段名。`this` 只能在实例方法体中使用，
+  不能在嵌套匿名函数中使用，也不能作为赋值目标。`this` 可以像普通值一样
+  传递或返回（`struct` 方法返回/传递 `this` 时得到 struct 值副本）。
+- `class` 方法可以从任意 class 表达式接收者调用（包括方法调用结果、字段、
+  数组元素和 `new` 表达式）。`struct` 方法要求接收者是直接变量（局部变量、
+  参数、全局变量或捕获的外层变量）或 `this`；暂不支持直接在字段、数组
+  元素或临时值上调用 struct 方法。对临时 struct 值调用方法时，如需修改，
+  请先复制到局部变量。
+- `struct` 的字段写入（`p.x = ...`、`this.x = ...`）支持直接变量、全局变量
+  或 struct 方法内的 `this`；暂不支持嵌套 struct 字段写入（例如
+  `outer.inner.x = ...`）或数组元素 struct 字段写入。`class` 字段写入不
+  受此限制，包括嵌套 class 字段链。struct 方法对 `this` 字段的修改会
+  写回调用方的变量；方法接收的是该变量当前 struct 值的可变引用。
+- `null` 是有目标类型的字面量，只能出现在期望类型为 `class` 的上下文
+  （变量/字段/数组元素初始化、赋值、参数、返回值、`new` 字段实参等）。
+  单独的 `var x = null;`、`null == null` 和把 `null` 用于 `struct`/标量
+  都是编译错误。`class` 引用可以和同类型 `null` 用 `==`/`!=` 比较；对
+  `null` 读写字段或调用方法会触发可恢复的语言级 panic（`defer`/`recover`
+  可以捕获），而不是立即抛出未处理的运行时错误。
+- 相等比较：`struct` 按字段递归比较（字段中的数组仍按引用比较，`class`
+  字段按引用身份比较）；`class` 按引用身份比较；`null` 与 `null` 相等。
+  数组本身仍不支持 `==`/`!=`。用户类型不直接支持 `print`/`toString`；
+  可以通过字段取出内容后再打印。
+- 用户类型可以用于字段类型、参数/返回类型、数组元素、函数类型参数的
+  参数/返回、`Result<T>` 类型实参、泛型函数类型实参和 `type` 类型值。
+  `typeof(expr)` 可以表示用户类型；类型值按名义类型相等比较。
+- `struct` 不能直接或通过固定长度数组按值包含自身，否则默认构造和复制会
+  无限递归，编译器会拒绝这种循环。动态数组、`class` 引用和 `Result<T>`
+  等间接引用不构成按值循环。`class` 可以包含自身类型的字段（默认值为
+  `null`）。
+- 类型在模块顶层声明，可位于模块内任意位置；同一模块内类型名唯一。
+  跨模块类型通过 `module.TypeName` 使用（类型位置和 `new` 中同样使用限定
+  名），导入模块可以导出类型声明。类型值和诊断中显示模块限定的规范名。
+- 实例方法体在所有顶层函数/全局变量绑定后分析，因此方法可以访问同一
+  模块中声明的所有顶层函数和全局变量（包括在类型声明之后声明的成员），
+  也可以访问导入模块的可见成员。方法和普通函数一样支持递归、闭包、
+  `Result<T>` 和 `defer`/`panic`/`recover`（受 5.10 节限制约束）。
+- 函数/方法参数可以按 `int`/`real` 规则做隐式转换；数组元素和字段赋值
+  使用与普通变量相同的赋值转换规则（数组元素仍要求类型完全一致）。
+
+### 5.9 Result&lt;T&gt;、error 与内建结果函数
 
 `Result<T>` 是内置的联合类型，值只有两种状态：
 
@@ -825,11 +943,11 @@ print(unwrapOr(failed, -1));       // -1
 - `Result<T>`、`error` 不直接支持 `print`/`toString`；使用上表函数取出
   内容。`Result<T>` 的 `==`/`!=` 按状态和负载比较；数组负载仍按引用比较。
 - `unwrap`/`unwrapError` 的失败是可被 `recover()` 捕获的语言级 panic，
-  见 5.9 节；成功时返回负载。
+  见 5.10 节；成功时返回负载。
 - `ok`、`err`、`isOk`、`isErr`、`unwrap`、`unwrapError` 和 `errorMessage`
   是编译器内建函数，不是普通用户函数或内置库函数值。
 
-### 5.9 defer、panic 与 recover
+### 5.10 defer、panic 与 recover
 
 语言提供 Go 风格的 `defer`、`panic` 和 `recover`：
 
@@ -863,7 +981,8 @@ print(work()); // 先输出 recovered、cleanup，再输出恢复后的默认值
 - 可延迟的目标包括：用户函数（含泛型函数的某个实例化）、导入模块的
   函数、内置库函数和函数类型变量（包括闭包）。目标函数值和所有实参在
   执行 `defer` 语句时就求值并保存，真正调用发生在稍后；之后对变量或
-  函数值的修改不会影响已经注册的延迟调用。
+  函数值的修改不会影响已经注册的延迟调用。实例方法调用目前不能作为
+  `defer` 的目标。
 - 同一个函数/入口脚本注册的延迟调用按**后进先出**顺序执行。`defer` 可以
   出现在循环和分支中，每次执行都会注册一个新的延迟调用。
 - 函数从任意 `return`、函数末尾、panic 展开或未捕获的 panic 终止时都会
@@ -876,7 +995,11 @@ print(work()); // 先输出 recovered、cleanup，再输出恢复后的默认值
 - 恢复后的默认值规则：整数/实数/浮点/char 为零，`bool` 为 `false`，
   `string` 为空串，数组为空数组（固定长度数组用默认元素填充），函数值为空
   函数值，`Result<T>` 为 `Err(error(""))`，`error` 为空消息错误，
-  `panicValue` 为 `noPanic`，`type` 为 `void`；`void` 函数不产生值。
+  `panicValue` 为 `noPanic`，`type` 为 `void`，`class` 引用为 `null`，
+  `struct` 递归使用字段默认值；`void` 函数不产生值。当前虚拟机不保存用户
+  类型的字段布局，因此当函数/方法的返回类型是按值 `struct`（或元素为按值
+  `struct` 的固定长度数组）且 panic 被恢复时，无法合成默认返回值，会报告
+  运行时错误；`class`、动态数组和标量等返回类型不受影响。
 
 #### panic 与 recover
 
@@ -901,10 +1024,11 @@ print(work()); // 先输出 recovered、cleanup，再输出恢复后的默认值
 - 未恢复的 panic 终止执行，错误标签为 `panic`，消息为 panic 消息，并包含
   最近的调用栈（格式与运行时错误相同）。`unwrap`/`unwrapError` 的失败
   也使用同一套语言级 panic 机制。
-- 本实现中，显式 `panic(...)` 以及 `unwrap`/`unwrapError` 的失败会启动
-  上述展开并执行 defer；其它虚拟机运行时错误（例如数组越界、除零、
-  调用空函数值等类型/资源检查失败）仍按普通运行时错误立即终止，不执行
-  defer。延迟调用调用空函数值会在展开期间触发 `panic`（空函数消息）。
+- 本实现中，显式 `panic(...)`、`unwrap`/`unwrapError` 的失败以及访问
+  `null` class 引用的字段/方法会启动上述展开并执行 defer；其它虚拟机
+  运行时错误（例如数组越界、除零、调用空函数值等类型/资源检查失败）仍按
+  普通运行时错误立即终止，不执行 defer。延迟调用调用空函数值会在展开
+  期间触发 `panic`（空函数消息）。
 
 ## 6. 语句
 
@@ -976,7 +1100,7 @@ if (x > 0) {
 | `**` | 底数为数值类型，指数为任意整数类型 | 与底数相同 | 负指数对整数底数是运行时错误；`real`/固定宽度浮点支持负指数 |
 | 一元 `-` | `int`、`real`、有符号固定宽度整数、`f32`/`f64` | 与操作数相同 | 无符号整数不能使用 |
 | `!` | bool | bool | |
-| `==`、`!=` | 同类型，或 `int` 与 `real` 混合 | bool | 字符串使用序号（ordinal）相等；数值按数值相等；浮点 `NaN != NaN`；类型值按结构类型比较；函数值按函数引用比较；`error` 按消息、`Result` 按状态和负载、`panicValue` 按状态和消息比较；数组暂不支持 |
+| `==`、`!=` | 同类型，或 `int` 与 `real` 混合；`class` 可与同类型 `null` 比较 | bool | 字符串使用序号（ordinal）相等；数值按数值相等；浮点 `NaN != NaN`；类型值按表示的静态类型比较；函数值按函数引用比较；`error` 按消息、`Result` 按状态和负载、`panicValue` 按状态和消息比较；`struct` 按字段、`class` 按引用身份比较；数组暂不支持 |
 | `<`、`<=`、`>`、`>=` | 两个相同类型的数值或 `char`，或 `int` 与 `real` 混合 | bool | 至少一侧 `real` 时转换为 `real`；`char` 按码点比较 |
 | 逻辑与、逻辑或 | 两个 bool | bool | 短路求值，右侧只在需要时求值 |
 
@@ -1006,7 +1130,8 @@ if (x > 0) {
 - `int` 和 `real` 之间可以混合比较，编译时插入 `int -> real` 转换；
 - 固定宽度类型与 `int`/`real` 之间没有隐式转换；相等/大小比较要求两侧
   类型相同（`int`/`real` 混合除外）；
-- 类型值 `type` 支持 `==`/`!=`，按它们表示的结构类型比较；不支持大小比较；
+- 类型值 `type` 支持 `==`/`!=`，按它们表示的静态类型比较；用户类型按
+  模块限定的名义类型比较；不支持大小比较；
 - 函数值支持 `==`/`!=`，按函数引用比较（同一个顶层函数、同一个内置重载
   或同一个闭包环境中的同一匿名函数值相等）；
 - `error` 按错误消息比较；`Result<T>` 先比较 Ok/Err 状态，再比较负载
@@ -1014,6 +1139,9 @@ if (x > 0) {
   `noPanic` 与任何 panic 值都不相等；
   支持 `typeof` 查询函数类型，但不支持大小比较或 `print`/`toString`；
 - 数组当前不支持 `==`/`!=`；需要比较数组内容时可以逐元素比较；
+- `struct` 支持 `==`/`!=`，按字段递归比较（数组字段按引用、`class` 字段
+  按引用身份）；`class` 支持 `==`/`!=`，按引用身份比较，并支持与同类型
+  `null` 比较；`struct` 不能和 `null` 比较；
 - 相等比较两侧不能是 `int` 与 `bool` 等不兼容类型。
 
 ### 7.4 类型查询与类型表达式 `typeof`
@@ -1029,8 +1157,9 @@ if (x > 0) {
 - 操作数可以是 `void` 表达式，结果表示 `void` 类型。
 
 类型值是一等值：可以赋值给变量、作为参数传递、作为返回值、放入数组，
-并支持 `==`/`!=`、`print` 和 `toString`。相等按表示的结构类型比较，
-`print`/`toString` 输出规范类型名称：
+并支持 `==`/`!=`、`print` 和 `toString`。相等按表示的静态类型比较；
+用户 `struct`/`class` 类型按模块限定的名义类型比较，`print`/`toString`
+输出规范类型名称：
 
 ```ml
 var values: [i32; 2] = [1, 2];
@@ -1043,7 +1172,8 @@ print(typeof(print(1)));          // void，内层 print(1) 不会执行
 print(typeof(typeof(1)));         // type
 ```
 
-类型名称与类型关键字一致，数组使用规范形式（`i32[]`、`[i32; 2]`）。
+类型名称与类型关键字一致，数组使用规范形式（`i32[]`、`[i32; 2]`）；
+用户类型输出声明时的名字（导入模块的类型输出 `模块名.类型名`）。
 空数组字面量没有可推断的元素类型，因此 `typeof([])` 是编译错误。
 `typeof` 只接受表达式，不接受类型名或类型语法；例如
 `typeof([i32; 10])` 不是有效的类型值写法，因为 `[i32; 10]` 是类型而
@@ -1178,15 +1308,22 @@ fn identity(value: typeof(sample)) -> typeof(sample) {
 会规范化为 `L0..`。导入模块在编译时合并，字节码中没有单独的 import 表；
 导入模块的全局变量和函数使用 `模块名$成员名` 形式的内部名，调试信息可以
 包含多个源文件。泛型模板也不会写入字节码；只有具体类型实参单态化后的
-函数进入函数表，运行时不保留类型参数。
+函数进入函数表，运行时不保留类型参数。用户类型在字节码中通过带模块限定
+的类型名和 struct/class 类型标签表示；字段访问和构造使用字段下标，字节码
+不保存字段名或字段类型布局。实例方法编译成参数表中带隐藏接收者的普通
+函数，内部名以 `$method$` 开头；方法体本身不在运行时做动态分派。`.mlasm`
+用 `.type` 指令声明用户类型名及其 struct/class 种类，以便解析函数签名和
+类型值常量。
 
 当前实现提供一维可变长度数组 `T[]`、固定长度数组 `[T; N]`、函数类型
 数组、`type` 类型值与 `typeof` 类型表达式、函数类型、可逃逸闭包和一等
 函数值、内置函数值、用户函数重载、文件模块和 import、泛型函数、
-`Result<T>`/`error` 以及 `defer`/`panic`/`recover`。
-嵌套数组/二维数组、结构体、类、用户定义的联合类型或泛型类型、接口/约束、
-用户定义运算符或交互式 REPL 尚未开放。它们不属于当前已定稿范围；
-`Result<T>` 是唯一内置泛型类型。其它虚拟机运行时错误（如数组越界、除零）
-仍按运行时错误终止，不进入语言级 panic/defer 展开；`panicValue` 目前只能
-通过 `==`/`!=` 与 `noPanic` 比较。单次 `eval` 是 CLI 入口，不改变语言
-语法或引入会话状态。
+`Result<T>`/`error`、用户定义的 `struct`/`class` 及其实例方法，以及
+`defer`/`panic`/`recover`。
+嵌套数组/二维数组、用户定义的联合类型或泛型类型、继承/接口/约束、静态
+成员、显式构造函数、用户定义运算符或交互式 REPL 尚未开放。当前用户类型
+的方法接收者和 struct 字段写入限制见 5.8 节，panic 恢复时按值 struct 返回
+类型的限制见 5.10 节。`Result<T>` 是唯一内置泛型类型。其它虚拟机运行时
+错误（如数组越界、除零）仍按运行时错误终止，不进入语言级 panic/defer
+展开；`panicValue` 目前只能通过 `==`/`!=` 与 `noPanic` 比较。单次 `eval`
+是 CLI 入口，不改变语言语法或引入会话状态。

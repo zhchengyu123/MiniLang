@@ -78,7 +78,8 @@ public static class ModuleValidator
 
             if (value.Type == TypeRef.Type &&
                 (!TypeRefInfo.IsValid(value.AsType()) ||
-                 TypeRefInfo.ContainsTypeParameter(value.AsType())))
+                 TypeRefInfo.ContainsTypeParameter(value.AsType()) ||
+                 TypeRefInfo.ContainsUserTypeReference(value.AsType())))
             {
                 throw Fail(
                     "常量 " + index + " 包含无效的类型值。");
@@ -101,7 +102,8 @@ public static class ModuleValidator
             ValidateIdentifier(global.Name, "全局变量 " + index + " 的名称");
 
             if (!TypeRefInfo.IsValueType(global.Type) ||
-                TypeRefInfo.ContainsTypeParameter(global.Type))
+                TypeRefInfo.ContainsTypeParameter(global.Type) ||
+                TypeRefInfo.ContainsUserTypeReference(global.Type))
             {
                 throw Fail(
                     "全局变量 '" + global.Name +
@@ -139,7 +141,8 @@ public static class ModuleValidator
             }
 
             if (!TypeRefInfo.IsValid(function.ReturnType) ||
-                TypeRefInfo.ContainsTypeParameter(function.ReturnType))
+                TypeRefInfo.ContainsTypeParameter(function.ReturnType) ||
+                TypeRefInfo.ContainsUserTypeReference(function.ReturnType))
             {
                 throw Fail(
                     "函数 '" + function.Name + "' 的返回类型无效。");
@@ -181,7 +184,8 @@ public static class ModuleValidator
             string name = function.ParameterNames[index];
 
             if (!TypeRefInfo.IsValueType(type) ||
-                TypeRefInfo.ContainsTypeParameter(type))
+                TypeRefInfo.ContainsTypeParameter(type) ||
+                TypeRefInfo.ContainsUserTypeReference(type))
             {
                 throw Fail(
                     "函数 '" + function.Name +
@@ -212,7 +216,8 @@ public static class ModuleValidator
             string name = function.LocalNames[index];
 
             if (!TypeRefInfo.IsValueType(type) ||
-                TypeRefInfo.ContainsTypeParameter(type))
+                TypeRefInfo.ContainsTypeParameter(type) ||
+                TypeRefInfo.ContainsUserTypeReference(type))
             {
                 throw Fail(
                     "函数 '" + function.Name +
@@ -314,6 +319,75 @@ public static class ModuleValidator
                     "全局变量槽",
                     function,
                     instructionIndex);
+                break;
+
+            case OpCode.ReferenceLocal:
+                CheckIndex(
+                    instruction.Operand1,
+                    function.SlotCount,
+                    "局部变量槽",
+                    function,
+                    instructionIndex);
+                break;
+
+            case OpCode.ReferenceGlobal:
+                CheckIndex(
+                    instruction.Operand1,
+                    module.Globals.Count,
+                    "全局变量槽",
+                    function,
+                    instructionIndex);
+                break;
+
+            case OpCode.ReferenceOuter:
+                if (instruction.Operand1 < 1)
+                {
+                    throw Fail(
+                        "函数 '" + function.Name + "' 的第 " +
+                        instructionIndex +
+                        " 条 reference_outer 指令的外层深度必须至少为 1。");
+                }
+
+                break;
+
+            case OpCode.NewObject:
+            case OpCode.DefaultValue:
+                CheckIndex(
+                    instruction.Operand1,
+                    module.Constants.Count,
+                    "类型常量",
+                    function,
+                    instructionIndex);
+
+                Value instructionTypeConstant =
+                    module.Constants[instruction.Operand1];
+
+                if (!instructionTypeConstant.IsType ||
+                    !TypeRefInfo.IsValid(instructionTypeConstant.AsType()) ||
+                    TypeRefInfo.ContainsTypeParameter(instructionTypeConstant.AsType()) ||
+                    TypeRefInfo.ContainsUserTypeReference(instructionTypeConstant.AsType()))
+                {
+                    throw Fail(
+                        "函数 '" + function.Name + "' 的第 " +
+                        instructionIndex +
+                        " 条指令需要有效的 type 类型常量。");
+                }
+
+                if (instruction.Code == OpCode.NewObject &&
+                    !instructionTypeConstant.AsType().IsUserType)
+                {
+                    throw Fail(
+                        "函数 '" + function.Name + "' 的第 " +
+                        instructionIndex +
+                        " 条 new_object 指令需要 struct 或 class 类型常量。");
+                }
+
+                break;
+
+            case OpCode.LoadField:
+            case OpCode.StoreField:
+            case OpCode.SetStructField:
+            case OpCode.SetReferenceField:
                 break;
 
             case OpCode.Jump:
@@ -472,6 +546,7 @@ public static class ModuleValidator
                 if (!TypeRefInfo.IsValid(typedElementType) ||
                     !TypeRefInfo.IsValueType(typedElementType) ||
                     TypeRefInfo.ContainsTypeParameter(typedElementType) ||
+                    TypeRefInfo.ContainsUserTypeReference(typedElementType) ||
                     typedElementType.IsArray)
                 {
                     throw Fail(
@@ -496,6 +571,8 @@ public static class ModuleValidator
                 if (!resultTypeConstant.IsType ||
                     !resultTypeConstant.AsType().IsResult ||
                     TypeRefInfo.ContainsTypeParameter(
+                        resultTypeConstant.AsType()) ||
+                    TypeRefInfo.ContainsUserTypeReference(
                         resultTypeConstant.AsType()))
                 {
                     throw Fail(

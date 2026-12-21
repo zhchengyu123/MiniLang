@@ -117,7 +117,8 @@ public sealed partial class VirtualMachine
         }
 
         var array = new ArrayValue(
-            TypeRef.FixedArrayOf(elementType, length));
+            TypeRef.FixedArrayOf(elementType, length),
+            initializeDefaults: false);
 
         for (int index = 0; index < values.Length; index++)
         {
@@ -239,7 +240,8 @@ public sealed partial class VirtualMachine
             "数组重复元素");
 
         var array = new ArrayValue(
-            TypeRef.FixedArrayOf(elementType, length));
+            TypeRef.FixedArrayOf(elementType, length),
+            initializeDefaults: false);
 
         for (int index = 0; index < length; index++)
         {

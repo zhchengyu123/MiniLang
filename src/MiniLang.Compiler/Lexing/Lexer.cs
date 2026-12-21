@@ -34,6 +34,11 @@ internal sealed class Lexer
             ["typeof"] = TokenKind.TypeOf,
             ["import"] = TokenKind.Import,
             ["Result"] = TokenKind.ResultType,
+            ["struct"] = TokenKind.Struct,
+            ["class"] = TokenKind.Class,
+            ["new"] = TokenKind.New,
+            ["null"] = TokenKind.Null,
+            ["this"] = TokenKind.This,
         };
 
     private readonly string _source;
